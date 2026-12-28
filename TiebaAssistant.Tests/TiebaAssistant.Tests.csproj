@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <PlatformTarget>x64</PlatformTarget>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../TiebaAssistant.Core/TiebaAssistant.Core.csproj" />
+    <ProjectReference Include="../TiebaAssistant.Infrastructure/TiebaAssistant.Infrastructure.csproj" />
+    <ProjectReference Include="../TiebaAssistant.App/TiebaAssistant.App.csproj" />
+    <Using Include="System.IO" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
+    <None Update="Fixtures/**/*.html" CopyToOutputDirectory="PreserveNewest" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>

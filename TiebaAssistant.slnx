@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="TiebaAssistant.App/TiebaAssistant.App.csproj" />
+  <Project Path="TiebaAssistant.Core/TiebaAssistant.Core.csproj" />
+  <Project Path="TiebaAssistant.Infrastructure/TiebaAssistant.Infrastructure.csproj" />
+  <Project Path="TiebaAssistant.Tests/TiebaAssistant.Tests.csproj" />
+</Solution>

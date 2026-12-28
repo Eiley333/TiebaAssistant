@@ -1,0 +1,106 @@
+using TiebaAssistant.Core;
+using TiebaAssistant.Infrastructure;
+
+namespace TiebaAssistant.Tests;
+
+public class PageTests
+{
+    internal static string Html(string file) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", file + ".html"));
+    private static readonly Uri List = new("https://tieba.baidu.com/i/fixture");
+    private static readonly Uri Travel = TiebaService.ForumUri("旅行");
+    private static AccountInfo Login(string name) =>
+        TiebaService.Identify(List, TiebaService.Parse(new(List, Html(name))));
+
+    [Theory]
+    [InlineData("guest", LoginState.LoggedOut)]
+    [InlineData("auth", LoginState.Authenticated)]
+    [InlineData("challenge", LoginState.Challenge)]
+    [InlineData("forum", LoginState.Unknown)]
+    public void DetectsLoginFromHeaderOnly(string file, LoginState expected) => Assert.Equal(expected, Login(file).State);
+
+    [Fact]
+    public async Task PaginatesAndDeduplicates()
+    {
+        var fake = new FakeBrowser(List, Html("auth") + Html("page1"), Html("auth") + Html("page2"));
+        var rows = await new TiebaService(fake).FollowedAsync(Login("auth").Owner, default);
+        Assert.Equal(["旅行", "动画", "书"], rows.Select(x => x.Name));
+        Assert.Equal(new Forum("旅行", 5, 102, true), rows[0]);
+        Assert.False(rows[1].Signed);
+        Assert.Null(rows[2].Signed);
+        Assert.Null(rows[2].Experience);
+        Assert.Equal("?page=2", fake.Location.Query);
+    }
+
+    [Fact]
+    public async Task CannotReplaceListWithLastPage()
+    {
+        var page1 = Html("auth") + Html("page1");
+        var page2 = Html("auth") + Html("page2");
+        var browser = new FakeBrowser(List, page1, page2);
+        var site = new TiebaService(browser);
+        var owner = Login("auth").Owner;
+        Assert.Equal(3, (await site.FollowedAsync(owner, default)).Count);
+        Assert.Equal(3, (await site.FollowedAsync(owner, default)).Count);
+        await Assert.ThrowsAsync<SiteException>(() => new TiebaService(browser).FollowedAsync(owner, default));
+    }
+
+    [Fact]
+    public void ReplyEvidenceNeedsMatchingAuthorAndExactText()
+    {
+        var post = new Post("指定帖子", "https://tieba.baidu.com/p/123", false, "测试回复");
+        var url = new Uri(post.Url);
+        var doc = TiebaService.Parse(new(url, """
+            <h1>测试</h1><div class=p_postlist><div class=l_post>
+            <div class=d_author><span class=p_author_name>他人</span></div>
+            <div class=d_post_content>测试回复</div></div></div>
+            """));
+        var account = Login("auth");
+        Assert.Null(TiebaService.ReplyState(url, doc, account, post).Completed);
+        doc.QuerySelector(".p_author_name")!.TextContent = account.Display;
+        Assert.True(TiebaService.ReplyState(url, doc, account, post).Completed);
+        Assert.Null(TiebaService.ReplyState(url, doc, account, post with { Draft = "测试" }).Completed);
+    }
+
+    [Fact]
+    public async Task RejectsRepeatedPage()
+    {
+        var page = Html("auth") + Html("page1");
+        var site = new TiebaService(new FakeBrowser(List, page, page));
+        await Assert.ThrowsAsync<SiteException>(() => site.FollowedAsync(Login("auth").Owner, default));
+    }
+
+    [Fact]
+    public void DoesNotTreatPageTextAsSignEvidence()
+    {
+        var dom = TiebaService.Parse(new(Travel, Html("forum") + "<span>已签到</span>"));
+        Assert.False(TiebaService.SignState(Travel, dom, "旅行").Completed);
+        Assert.Throws<SiteException>(() => TiebaService.SignState(Travel, dom, "别的吧"));
+        dom.QuerySelector("#sign_mod button")!.TextContent = "已签到";
+        Assert.True(TiebaService.SignState(Travel, dom, "旅行").Completed);
+    }
+
+    [Fact]
+    public void TitleFilterHonorsOriginAndNormalizesLinks()
+    {
+        var posts = TiebaService.Candidates(TiebaService.Parse(new(Travel, Html("forum"))), "水楼，闲聊");
+        Assert.Equal(["https://tieba.baidu.com/p/123", "https://tieba.baidu.com/p/456"], posts.Select(p => p.Url));
+    }
+
+    [Theory]
+    [InlineData("https://tieba.baidu.com.evil.test/p/123")]
+    [InlineData("file:///p/1")]
+    [InlineData("http://tieba.baidu.com/p/123")]
+    [InlineData("https://tieba.baidu.com/p/1/unsafe")]
+    [InlineData("https://tieba.baidu.com@localhost/p/123")]
+    public void RejectsOtherLocations(string input) => Assert.Null(Operations.CanonicalPost(input));
+
+    private sealed class FakeBrowser(Uri url, string first, string second) : IBrowser
+    {
+        public Uri Location = url;
+        public Task NavigateAsync(Uri location, CancellationToken token) { Location = location; return Task.CompletedTask; }
+        public Task<Document> ReadAsync(CancellationToken token) => Task.FromResult(new Document(Location, Location.Query.Length == 0 ? first : second));
+        public Task ClearAsync(CancellationToken token) => throw new NotSupportedException();
+        public Task<bool> ClickSignAsync(string display, string forum, CancellationToken token) => throw new NotSupportedException();
+        public Task<bool> ClickReplyAsync(string display, Post post, CancellationToken token) => throw new NotSupportedException();
+    }
+}

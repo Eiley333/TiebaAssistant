@@ -1,0 +1,246 @@
+<Window x:Class="TiebaAssistant.App.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:wv="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+ Title="贴吧助手" FontFamily="Microsoft YaHei UI" FontSize="14" Language="zh-CN"
+ Background="{DynamicResource Canvas}" Foreground="{DynamicResource Ink}" Width="1140" Height="768" MinWidth="970" MinHeight="650" WindowStartupLocation="CenterScreen" UseLayoutRounding="True">
+ <Grid>
+  <Grid.ColumnDefinitions><ColumnDefinition Width="198"/><ColumnDefinition/></Grid.ColumnDefinitions>
+  <Border Background="{DynamicResource Surface}" BorderThickness="0,0,1,0" BorderBrush="{DynamicResource Line}" Padding="16,26,16,20">
+   <DockPanel>
+    <StackPanel Orientation="Horizontal" DockPanel.Dock="Top" Margin="8,0,0,32">
+     <Border Background="#2864E8" Width="38" Height="38" CornerRadius="11">
+      <Path Fill="White" Stretch="Uniform" Height="21" Width="23" Data="M 2,0 L 22,0 Q 24,0 24,3 L 24,15 Q 24,18 21,18 H 11 L 5,23 V 18 H 3 Q 0,18 0,15 V 3 Q 0,0 2,0 Z M 5,5 H 19 V 7 H 5 Z M 5,10 H 15 V 12 H 5 Z"/>
+     </Border>
+     <TextBlock FontWeight="Bold" FontSize="19" Margin="10,0,0,0" Text="贴吧助手"/>
+    </StackPanel>
+    <StackPanel DockPanel.Dock="Bottom" Margin="12,0">
+     <TextBlock Style="{StaticResource Hint}" Text="本地运行   ·   v1.0"/>
+    </StackPanel>
+    <ListBox Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ItemsSource="{Binding Navigation}" SelectedIndex="{Binding Page}" ItemContainerStyle="{StaticResource Nav}"/>
+   </DockPanel>
+  </Border>
+  <Grid Grid.Column="1" Margin="28,24,28,16">
+   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+   <DockPanel Margin="0,0,0,23">
+    <Border DockPanel.Dock="Right" VerticalAlignment="Center" Background="{DynamicResource Surface}" CornerRadius="20" Padding="14,9" MaxWidth="235">
+     <StackPanel Orientation="Horizontal"><Ellipse Fill="{Binding Indicator}" Width="8" Height="8" Margin="0,0,9,0"/><TextBlock MaxWidth="180" Text="{Binding Account}" FontSize="13"/></StackPanel>
+    </Border>
+    <StackPanel><TextBlock FontWeight="Bold" Text="{Binding Title}" FontSize="26"/><TextBlock Margin="0,6,0,0" Text="{Binding Caption}" Style="{StaticResource Hint}"/></StackPanel>
+   </DockPanel>
+   <Grid Grid.Row="1">
+<Grid ><Grid.Style><Style TargetType="Grid"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Page}" Value="0"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></Grid.Style><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+ <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions><Border Grid.Column="0" Style="{StaticResource Card}" Margin="0,0,6,0"><Grid>
+<Border HorizontalAlignment="Right" VerticalAlignment="Center" Width="40" Height="40" CornerRadius="12" Background="#EAF1FF"><TextBlock Text="&#xE716;" FontFamily="Segoe MDL2 Assets" FontSize="19" Foreground="#285CE2" HorizontalAlignment="Center"/></Border>
+<StackPanel><TextBlock Style="{StaticResource Hint}" Text="关注贴吧"/><TextBlock Text="{Binding Count}" FontSize="32" FontWeight="SemiBold" Margin="0,5,0,0"/></StackPanel>
+</Grid></Border>
+<Border Grid.Column="1" Style="{StaticResource Card}" Margin="6,0,6,0"><Grid>
+<Border HorizontalAlignment="Right" VerticalAlignment="Center" Width="40" Height="40" CornerRadius="12" Background="#DFF6ED"><TextBlock Text="&#xE73E;" FontFamily="Segoe MDL2 Assets" FontSize="19" Foreground="#09865F" HorizontalAlignment="Center"/></Border>
+<StackPanel><TextBlock Style="{StaticResource Hint}" Text="今日已签"/><TextBlock Text="{Binding Completed}" FontSize="32" FontWeight="SemiBold" Margin="0,5,0,0"/></StackPanel>
+</Grid></Border>
+<Border Grid.Column="2" Style="{StaticResource Card}" Margin="6,0,0,0"><Grid>
+<Border HorizontalAlignment="Right" VerticalAlignment="Center" Width="40" Height="40" CornerRadius="12" Background="#FFF0DD"><TextBlock Text="&#xE823;" FontFamily="Segoe MDL2 Assets" FontSize="19" Foreground="#CA700D" HorizontalAlignment="Center"/></Border>
+<StackPanel><TextBlock Style="{StaticResource Hint}" Text="待签到"/><TextBlock Text="{Binding Remaining}" FontSize="32" FontWeight="SemiBold" Margin="0,5,0,0"/></StackPanel>
+</Grid></Border></Grid>
+ <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,16">
+  <StackPanel>
+   <DockPanel><TextBlock Text="{Binding ProgressLabel}" Style="{StaticResource Hint}" DockPanel.Dock="Right"/><TextBlock Style="{StaticResource Heading}" Text="签到进度"/></DockPanel>
+   <ProgressBar Value="{Binding Progress}" Background="{DynamicResource Canvas}" Foreground="#3575F6" BorderThickness="0" Height="8" Margin="0,18,0,16"/>
+   <DockPanel><Button Content="{Binding ActionTitle}" Command="{Binding OverviewCommand}" DockPanel.Dock="Right" Margin="0" Style="{StaticResource Primary}"/>
+   <TextBlock Text="{Binding NextRun}" Style="{StaticResource Hint}"/></DockPanel>
+  </StackPanel>
+ </Border>
+ <Border Grid.Row="2" Style="{StaticResource Card}">
+  <DockPanel><DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+   <Button Content="查看记录   →" DockPanel.Dock="Right" Command="{Binding HistoryPageCommand}" Margin="0" Foreground="{DynamicResource Blue}" BorderBrush="Transparent"/>
+   <TextBlock Text="最近动态" Style="{StaticResource Heading}"/>
+  </DockPanel>
+  <ScrollViewer VerticalScrollBarVisibility="Auto"><ItemsControl ItemsSource="{Binding Messages}">
+   <ItemsControl.ItemTemplate><DataTemplate><Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Line}" Padding="0,12">
+   <DockPanel><TextBlock Text="{Binding Time}" Style="{StaticResource Hint}" Width="84"/><TextBlock Text="{Binding Text}" TextWrapping="Wrap"/></DockPanel>
+   </Border></DataTemplate></ItemsControl.ItemTemplate>
+  </ItemsControl></ScrollViewer></DockPanel>
+ </Border></Grid>
+<Grid ><Grid.Style><Style TargetType="Grid"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Page}" Value="1"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></Grid.Style><Border Style="{StaticResource Card}" Padding="16">
+ <DockPanel>
+  <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,12" IsEnabled="{Binding CanBrowse}">
+   <Button Style="{StaticResource Primary}" Content="打开贴吧首页" Command="{Binding HomeCommand}"/>
+   <Button Content="检测当前页面" Command="{Binding DetectCommand}"/>
+   <Button Content="重新登录" Command="{Binding ReloginCommand}"/>
+   <Button Content="退出并清理会话" Command="{Binding LogoutCommand}"/>
+  </WrapPanel>
+  <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" Margin="0,0,0,12" TextWrapping="Wrap" Text="{Binding AccountHelp}"/>
+  <Border Background="{DynamicResource Canvas}" CornerRadius="8" ClipToBounds="True">
+   <Grid>
+     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+      <Border Background="{DynamicResource Tint}" Width="68" Height="68" CornerRadius="20" Margin="0,0,0,18">
+       <TextBlock Text="&#xE774;" FontFamily="Segoe MDL2 Assets" HorizontalAlignment="Center" Foreground="{DynamicResource Blue}" FontSize="31"/>
+      </Border>
+      <TextBlock Style="{StaticResource Heading}" HorizontalAlignment="Center" Text="在百度官方网页中登录"/>
+      <TextBlock Style="{StaticResource Hint}" Margin="0,10,0,20" Text="会话保存在这台电脑的独立浏览器目录中"/>
+      <Button Content="打开贴吧首页" Style="{StaticResource Primary}" Command="{Binding HomeCommand}" IsEnabled="{Binding CanBrowse}" HorizontalAlignment="Center"/>
+     </StackPanel>
+     <wv:WebView2 x:Name="Browser" Visibility="{Binding ShowWeb, Converter={StaticResource Visible}}" ZoomFactor="0.82" IsEnabled="{Binding CanBrowse}"/>
+    </Grid>
+  </Border>
+ </DockPanel>
+</Border></Grid>
+<Grid ><Grid.Style><Style TargetType="Grid"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Page}" Value="2"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></Grid.Style><Border Style="{StaticResource Card}" Padding="16">
+ <DockPanel>
+ <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+  <Button Content="同步关注" Command="{Binding SyncCommand}" IsEnabled="{Binding CanBrowse}"/>
+  <Button Content="切换当前勾选" Command="{Binding SelectVisibleCommand}"/>
+  <Button Content="签到所选" Command="{Binding SignSelectedCommand}" IsEnabled="{Binding CanBrowse}"/>
+  <Button Content="全部签到" Command="{Binding SignAllCommand}" IsEnabled="{Binding CanBrowse}" Style="{StaticResource Primary}"/>
+  <Button Content="{Binding PauseTitle}" Command="{Binding TogglePauseCommand}" IsEnabled="{Binding CanToggle}"/>
+  <Button Content="取消" Command="{Binding CancelCommand}" IsEnabled="{Binding CanCancel}"/>
+ </WrapPanel>
+ <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+  <TextBlock Text="搜索贴吧" Margin="0,0,10,0"/><TextBox Text="{Binding Search,UpdateSourceTrigger=PropertyChanged}" Width="184"/>
+  <ComboBox Margin="10,0,0,0" Width="140" VerticalContentAlignment="Center" ItemsSource="{Binding Filters}" SelectedIndex="{Binding Filter}"/>
+  <TextBlock HorizontalAlignment="Right" Style="{StaticResource Hint}" Text="{Binding ProgressLabel}"/>
+ </DockPanel>
+ <ProgressBar DockPanel.Dock="Top" Height="5" BorderThickness="0" Value="{Binding Progress}" Background="{DynamicResource Canvas}" Foreground="#2864E8" Margin="0,0,0,12"/>
+ <Grid><DataGrid ItemsSource="{Binding VisibleForums}">
+  <DataGrid.Columns>
+   <DataGridTemplateColumn Width="50" Header="选择" SortMemberPath="Selected"><DataGridTemplateColumn.CellTemplate><DataTemplate>
+    <CheckBox HorizontalAlignment="Center" IsChecked="{Binding Selected,UpdateSourceTrigger=PropertyChanged}"/>
+   </DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+   <DataGridTextColumn Header="贴吧名称" Binding="{Binding Name}" Width="1.3*"/>
+   <DataGridTextColumn Header="等级" Binding="{Binding Level,TargetNullValue=未知}" Width="66"/>
+   <DataGridTextColumn Header="经验" Binding="{Binding Experience,TargetNullValue=未知}" Width="85"/>
+   <DataGridTextColumn Header="签到状态" Binding="{Binding State}" Width="116"/>
+   <DataGridTextColumn Header="说明" Binding="{Binding Detail}" Width="2*"/>
+  </DataGrid.Columns>
+ </DataGrid>
+<StackPanel VerticalAlignment="Center" IsHitTestVisible="False">
+ <StackPanel.Style><Style TargetType="StackPanel"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding VisibleForums.IsEmpty}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></StackPanel.Style>
+ <TextBlock HorizontalAlignment="Center" FontSize="30" FontFamily="Segoe MDL2 Assets" Foreground="{DynamicResource Muted}" Text="&#xE8D1;" Margin="0,20,0,12"/>
+ <TextBlock HorizontalAlignment="Center" TextWrapping="Wrap" Style="{StaticResource Hint}" Text="暂无匹配贴吧，请先登录并同步关注列表，或调整筛选条件。"/>
+</StackPanel></Grid>
+ </DockPanel>
+</Border></Grid>
+<Grid ><Grid.Style><Style TargetType="Grid"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Page}" Value="3"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></Grid.Style><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+ <Border Style="{StaticResource Card}" Padding="14">
+  <StackPanel>
+   <DockPanel>
+    <TextBlock Text="目标贴吧" Width="76"/>
+    <TextBox Text="{Binding ForumName, UpdateSourceTrigger=PropertyChanged}" Width="124" MaxLength="64"/>
+    <Button Content="新增" Margin="8,0" Command="{Binding AddForumCommand}"/>
+    <Button Content="移除贴吧" DockPanel.Dock="Right" Margin="8,0,0,0" Command="{Binding RemoveForumCommand}"/>
+    <ComboBox ItemsSource="{Binding TargetForums}" SelectedItem="{Binding TargetForum}" VerticalContentAlignment="Center"/>
+   </DockPanel>
+   <DockPanel Margin="0,9">
+    <TextBlock Text="标题含有" Width="76"/>
+    <Button DockPanel.Dock="Right" Content="筛选吧内主题" Margin="8,0,0,0" Command="{Binding FindPostsCommand}" IsEnabled="{Binding CanBrowse}"/>
+    <TextBox Text="{Binding Keywords,UpdateSourceTrigger=PropertyChanged}" ToolTip="可输入多个关键词，用空格或逗号分隔"/>
+   </DockPanel>
+   <DockPanel>
+    <TextBlock Text="帖子链接" Width="76"/>
+    <Button DockPanel.Dock="Right" Content="添加指定帖子" Margin="8,0,0,0" Command="{Binding AddPostCommand}"/>
+    <TextBox Text="{Binding PostUrl,UpdateSourceTrigger=PropertyChanged}" ToolTip="https://tieba.baidu.com/p/数字"/>
+   </DockPanel>
+  </StackPanel>
+ </Border>
+ <Grid Grid.Row="1" Margin="0,14,0,0">
+  <Grid.ColumnDefinitions><ColumnDefinition Width="1.2*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+  <Border Style="{StaticResource Card}" Padding="12" Margin="0,0,7,0">
+   <DockPanel>
+    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+     <Button DockPanel.Dock="Right" Content="取消任务" Command="{Binding CancelCommand}" Margin="0" IsEnabled="{Binding Busy}"/>
+     <TextBlock Style="{StaticResource Heading}" Text="候选帖子"/>
+    </DockPanel>
+    <WrapPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+     <Button Content="打开" Command="{Binding OpenPostCommand}" IsEnabled="{Binding CanUsePost}"/>
+     <Button Content="切换收藏" Command="{Binding FavoriteCommand}" IsEnabled="{Binding HasPost}"/>
+     <Button Content="移除帖子" Command="{Binding RemovePostCommand}" IsEnabled="{Binding HasPost}"/>
+    </WrapPanel>
+    <Grid><DataGrid ItemsSource="{Binding Posts}" SelectedItem="{Binding CurrentPost}" RowHeight="56">
+     <DataGrid.Columns>
+      <DataGridTextColumn Header="收藏" Binding="{Binding Star}" SortMemberPath="Favorite" Width="38"/>
+      <DataGridTemplateColumn Header="标题和链接" Width="*" SortMemberPath="Title">
+       <DataGridTemplateColumn.CellTemplate><DataTemplate><StackPanel VerticalAlignment="Center">
+        <TextBlock Text="{Binding Title}" ToolTip="{Binding Title}"/><TextBlock Style="{StaticResource Hint}" Text="{Binding Url}" ToolTip="{Binding Url}" FontSize="11"/>
+       </StackPanel></DataTemplate></DataGridTemplateColumn.CellTemplate>
+      </DataGridTemplateColumn>
+      <DataGridTextColumn Header="回复状态" Binding="{Binding State}" Width="92"/>
+     </DataGrid.Columns>
+    </DataGrid>
+<StackPanel VerticalAlignment="Center" IsHitTestVisible="False">
+ <StackPanel.Style><Style TargetType="StackPanel"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Posts.Count}" Value="0"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></StackPanel.Style>
+ <TextBlock HorizontalAlignment="Center" FontSize="30" FontFamily="Segoe MDL2 Assets" Foreground="{DynamicResource Muted}" Text="&#xE8F2;" Margin="0,20,0,12"/>
+ <TextBlock HorizontalAlignment="Center" TextWrapping="Wrap" Style="{StaticResource Hint}" Text="筛选吧内主题，或添加指定帖子"/>
+</StackPanel></Grid>
+   </DockPanel>
+  </Border>
+  <Border Grid.Column="1" Style="{StaticResource Card}" Padding="14" Margin="7,0,0,0">
+   <DockPanel>
+    <TextBlock DockPanel.Dock="Top" Style="{StaticResource Heading}" Text="回复草稿" Margin="0,4,0,10"/>
+    <StackPanel DockPanel.Dock="Bottom">
+     <TextBlock Text="{Binding CurrentPost.Result, FallbackValue=选择左侧的帖子开始编辑,TargetNullValue=选择左侧的帖子开始编辑}" Style="{StaticResource Hint}" Margin="0,10" TextWrapping="Wrap" MaxHeight="58"/>
+     <WrapPanel>
+      <Button Content="保存草稿" IsEnabled="{Binding HasPost}" Command="{Binding SaveDraftCommand}"/>
+      <Button Content="预览并确认" Style="{StaticResource Primary}" Command="{Binding PreviewCommand}" IsEnabled="{Binding CanUsePost}"/>
+     </WrapPanel>
+    </StackPanel>
+    <TextBox IsEnabled="{Binding HasPost}" Text="{Binding CurrentPost.Draft,UpdateSourceTrigger=PropertyChanged}" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" MaxLength="5000"/>
+   </DockPanel>
+  </Border>
+ </Grid></Grid>
+<Grid ><Grid.Style><Style TargetType="Grid"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Page}" Value="4"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></Grid.Style><Border Style="{StaticResource Card}" Padding="16">
+<DockPanel>
+ <TextBlock DockPanel.Dock="Bottom" Text="每个任务保留最新核验结果。经验变化仅在网页提供前后数值时显示。" Style="{StaticResource Hint}" Margin="0,14,0,0"/>
+ <Grid><DataGrid ItemsSource="{Binding History}" RowHeight="52" IsReadOnly="True">
+  <DataGrid.Columns>
+   <DataGridTextColumn Header="本地时间" Width="122" Binding="{Binding Time}" SortMemberPath="At"/>
+   <DataGridTextColumn Header="任务" Width="58" Binding="{Binding Activity}"/>
+   <DataGridTemplateColumn Header="目标" Width="1.1*" SortMemberPath="Target"><DataGridTemplateColumn.CellTemplate><DataTemplate>
+    <TextBlock Text="{Binding Target}" ToolTip="{Binding Target}"/>
+   </DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+   <DataGridTextColumn Header="状态" Width="110" Binding="{Binding State}"/>
+   <DataGridTextColumn Header="经验变化" Width="78" Binding="{Binding Gain}" SortMemberPath="ExperienceDelta"/>
+   <DataGridTemplateColumn Header="执行结果" Width="1.7*" SortMemberPath="Note"><DataGridTemplateColumn.CellTemplate><DataTemplate>
+    <TextBlock Text="{Binding Note}" ToolTip="{Binding Note}" TextWrapping="Wrap"/>
+   </DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+  </DataGrid.Columns>
+ </DataGrid>
+<StackPanel VerticalAlignment="Center" IsHitTestVisible="False">
+ <StackPanel.Style><Style TargetType="StackPanel"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding History.Count}" Value="0"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></StackPanel.Style>
+ <TextBlock HorizontalAlignment="Center" FontSize="30" FontFamily="Segoe MDL2 Assets" Foreground="{DynamicResource Muted}" Text="&#xE81C;" Margin="0,20,0,12"/>
+ <TextBlock HorizontalAlignment="Center" TextWrapping="Wrap" Style="{StaticResource Hint}" Text="尚无任务记录，签到或回复结果将在这里显示。"/>
+</StackPanel></Grid>
+</DockPanel>
+</Border></Grid>
+<Grid ><Grid.Style><Style TargetType="Grid"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Page}" Value="5"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></Grid.Style><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
+ <Border Style="{StaticResource Card}">
+  <StackPanel>
+   <TextBlock Style="{StaticResource Heading}" Text="每日签到"/>
+   <WrapPanel Margin="0,18,0,14">
+    <CheckBox Content="每日自动签到" IsChecked="{Binding Scheduled}"/>
+    <TextBox Width="90" MaxLength="5" Text="{Binding DailyTime, UpdateSourceTrigger=PropertyChanged}" Margin="16,0,12,0"/>
+    <TextBlock Style="{StaticResource Hint}" Text="本地时间，24 小时制"/>
+   </WrapPanel>
+   <CheckBox Content="启动时已过定时时间，补执行今天未完成的签到" IsChecked="{Binding CatchUp}"/>
+   <TextBlock Margin="0,15,0,0" Style="{StaticResource Hint}" TextWrapping="Wrap" Text="定时签到使用已同步的账号。彻底退出软件后，进程内定时任务不会继续执行。"/>
+  </StackPanel>
+ </Border>
+ <Border Style="{StaticResource Card}" Margin="0,14">
+  <StackPanel>
+   <TextBlock Style="{StaticResource Heading}" Text="外观与系统"/>
+   <WrapPanel Margin="0,18,0,16">
+    <CheckBox Content="深色主题" IsChecked="{Binding Dark}" Margin="0,0,24,0"/>
+    <CheckBox Content="关闭窗口时留在系统托盘" IsChecked="{Binding Tray}" Margin="0,0,24,0"/>
+    <CheckBox Content="开机启动" IsChecked="{Binding Startup}"/>
+   </WrapPanel>
+   <WrapPanel>
+    <TextBlock Text="日志保留天数" Margin="0,0,16,0"/>
+    <TextBox Width="90" Text="{Binding LogDays,UpdateSourceTrigger=PropertyChanged}" MaxLength="3"/>
+    <TextBlock Style="{StaticResource Hint}" Text="1 至 365 天" Margin="12,0,0,0"/>
+   </WrapPanel>
+  </StackPanel>
+ </Border>
+ <Button Content="保存设置" Command="{Binding SaveSettingsCommand}" HorizontalAlignment="Left" Style="{StaticResource Primary}"/>
+</StackPanel></ScrollViewer></Grid>
+   </Grid>
+   <DockPanel Grid.Row="2" Margin="2,13,0,0"><TextBlock Text="&#xE946;" FontFamily="Segoe MDL2 Assets" Foreground="{DynamicResource Muted}" Margin="0,0,9,0"/><TextBlock Text="{Binding Notice}" ToolTip="{Binding Notice}" Style="{StaticResource Hint}" TextWrapping="Wrap" MaxHeight="40"/></DockPanel>
+  </Grid>
+ </Grid>
+</Window>

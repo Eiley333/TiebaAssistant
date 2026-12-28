@@ -1,0 +1,113 @@
+using System.Text;
+using System.Windows;
+using System.Windows.Threading;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
+using TiebaAssistant.App;
+using TiebaAssistant.Core;
+using TiebaAssistant.Infrastructure;
+
+namespace TiebaAssistant.Tests;
+
+public sealed class WebViewTests
+{
+    [Fact]
+    [Trait("Category","WebView2")]
+    public async Task OfflineBrowserProjectsPagesAndVerifiesClicks()
+    {
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            var dispatcher = Dispatcher.CurrentDispatcher;
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(dispatcher));
+            dispatcher.BeginInvoke(async () =>
+            {
+                try { await OfflineAsync(); done.TrySetResult(); }
+                catch (Exception e) { done.TrySetException(e); }
+                finally { dispatcher.BeginInvokeShutdown(DispatcherPriority.Background); }
+            });
+            Dispatcher.Run();
+        }) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        await done.Task.WaitAsync(TimeSpan.FromSeconds(75));
+    }
+
+    // 仅使用空白临时配置。模拟响应拦截全部资源，任何未知路径都在本地返回空页面。
+    private static async Task OfflineAsync()
+    {
+        var store = new JsonStore(Path.Combine(Path.GetTempPath(), "TiebaAssistant.Tests", Guid.NewGuid().ToString()));
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var token = limit.Token;
+        var fixtures = new Dictionary<string, string>
+        {
+            ["/"] = PageTests.Html("auth"), ["/f"] = PageTests.Html("auth") + PageTests.Html("forum"),
+            ["/p/123"] = PageTests.Html("auth") + PageTests.Html("thread"),
+            ["/i/fixture"] = PageTests.Html("auth") + PageTests.Html("page1"),
+            ["/verify"] = PageTests.Html("challenge")
+        };
+        var win = new Window { ShowInTaskbar = false, ShowActivated = false, Width = 900, Height = 600, Opacity = 0 };
+        win.Show();
+        async Task<(WebView2 View, BrowserService Browser)> OpenAsync()
+        {
+            var host = new WebView2();
+            win.Content = host;
+            var browser = new BrowserService(store);
+            await browser.AttachAsync(host, token);
+            var core = host.CoreWebView2;
+            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
+            core.WebResourceRequested += (_, e) =>
+            {
+                var url = new Uri(e.Request.Uri);
+                var html = url.Query == "?page=2" ? fixtures["/"] + PageTests.Html("page2")
+                    : fixtures.GetValueOrDefault(url.AbsolutePath, "");
+                e.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(html)),
+                    200, "OK", "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store");
+            };
+            return (host, browser);
+        }
+
+        try
+        {
+            var (view, browser) = await OpenAsync();
+            using (view)
+            {
+                var site = new TiebaService(browser);
+                var account = await site.AccountAsync(true, token);
+                Assert.Equal(LoginState.Authenticated, account.State);
+                await browser.NavigateAsync(new(TiebaService.Home, "/i/fixture"), token);
+                Assert.Equal(3, (await site.FollowedAsync(account.Owner, token)).Count);
+                Assert.Equal(2, (await site.SearchAsync("旅行","水楼 闲聊", token)).Count);
+                Assert.False((await site.InspectSignAsync(account.Owner, "旅行", token)).Completed);
+                Assert.True(await site.SubmitSignAsync(account.Owner, "旅行", token));
+                Assert.True((await site.VerifySignAsync(account.Owner, "旅行", token)).Completed);
+                var post = new Post("大家的日常水楼", "https://tieba.baidu.com/p/123", false, "仅供离线测试");
+                Assert.False((await site.InspectReplyAsync(account.Owner, post, token)).Completed);
+                Assert.True(await site.SubmitReplyAsync(account.Owner, post, token));
+                Assert.True((await site.VerifyReplyAsync(account.Owner, post, token)).Completed);
+                await browser.NavigateAsync(new(TiebaService.Home, "/verify"), token);
+                Assert.Equal(LoginState.Challenge, (await site.AccountAsync(false, token)).State);
+                await view.CoreWebView2.ExecuteScriptAsync("localStorage.setItem('fixture','ok')");
+            }
+            var (again, other) = await OpenAsync();
+            using (again)
+            {
+                await other.NavigateAsync(TiebaService.Home, token);
+                Assert.Equal("\"ok\"", await again.CoreWebView2.ExecuteScriptAsync("localStorage.getItem('fixture')"));
+                await other.ClearAsync(token);
+                await other.NavigateAsync(TiebaService.Home, token);
+                Assert.Equal("null", await again.CoreWebView2.ExecuteScriptAsync("localStorage.getItem('fixture')"));
+            }
+        }
+        finally
+        {
+            win.Close();
+            for (int i = 0; Directory.Exists(store.Root); i++)
+            {
+                try { Directory.Delete(store.Root, true); }
+                catch (IOException) when (i < 15) { await Task.Delay(300); }
+                catch (UnauthorizedAccessException) when (i < 15) { await Task.Delay(300); }
+            }
+        }
+    }
+}

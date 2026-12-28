@@ -1,0 +1,156 @@
+using AngleSharp.Dom;
+using System.Text.RegularExpressions;
+using System.Web;
+using TiebaAssistant.Core;
+
+namespace TiebaAssistant.Infrastructure;
+
+public sealed partial class TiebaService
+{
+    public static Uri ForumUri(string name) => new(Home, "f?kw=" + Uri.EscapeDataString(name));
+    private static Uri? Link(IElement? a)
+    {
+        var href = a?.GetAttribute("href");
+        return !string.IsNullOrWhiteSpace(href) && Uri.TryCreate(Home, href, out var u) && IsTieba(u) ? u : null;
+    }
+    private static int? Number(string value, string pattern)
+    {
+        var m = Regex.Match(value, pattern, RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(100));
+        return m.Success && int.TryParse(m.Groups[1].Value, out var n) ? n : null;
+    }
+
+    private static AccountInfo RequireAccount(Uri uri, IDocument doc, string owner)
+    {
+        var info = Identify(uri, doc);
+        if (info.State == LoginState.Challenge)
+            throw new SiteException(Problem.Restricted, "遇到安全验证或访问限制，请人工处理。");
+        if (info.State == LoginState.Unknown)
+            throw new SiteException(Problem.Layout, "当前网页无法确认账号，页面待适配。");
+        if (info.State != LoginState.Authenticated || info.Owner != owner)
+            throw new SiteException(Problem.Login, "登录已失效或账号变化，已停止任务。");
+        return info;
+    }
+
+    private async Task<(Uri Url, IDocument Dom, AccountInfo Account)> CurrentAsync(string owner, CancellationToken token)
+    {
+        var page = await browser.ReadAsync(token);
+        return await Task.Run(() =>
+        {
+            var dom = Parse(page);
+            return (page.Location, dom, RequireAccount(page.Location, dom, owner));
+        }, token);
+    }
+
+    private (string Owner, Uri First)? lastList;
+
+    // 关注列表及分页结构待登录验证。仅读取明确的关注区域和页面实际提供的下一页链接。
+    public static List<Forum> ExtractForums(IDocument dom)
+    {
+        var result = new Dictionary<string, Forum>(StringComparer.OrdinalIgnoreCase);
+        var rows = dom.QuerySelectorAll("table.forum_table tr,.follow-forums li,.like_forum li,.follow-forums .forum-item,.u-f-item").ToList();
+        if (dom.QuerySelectorAll("h1,h2,h3,caption").Any(h => Text(h) is "我关注的吧" or "我喜欢的吧" or "关注的吧"))
+            rows.AddRange(dom.QuerySelectorAll("table tr,.forum-list li"));
+        foreach (var row in rows)
+        {
+            var link = row.QuerySelectorAll("a[href]").Select(Link).FirstOrDefault(u => u?.AbsolutePath == "/f");
+            if (link == null) continue;
+            var name = HttpUtility.ParseQueryString(link.Query)["kw"]?.Trim();
+            if (string.IsNullOrEmpty(name) || name.Length > 64 || name.Contains('�')) continue;
+            var text = Text(row);
+            var level = Number(text, @"(?:等级\s*[:：]?\s*|Lv\.?\s*)(\d+)") ?? Number(Text(row.QuerySelector(".level,.forum_level")), @"(\d+)");
+            var exp = Number(text, @"经验\s*[:：]?\s*(\d+)") ?? Number(Text(row.QuerySelector(".exp,.experience")), @"(\d+)");
+            bool? signed = text.Contains("已签到") ? true : text.Contains("未签到") ? false : null;
+            result.TryAdd(name, new(name, level, exp, signed));
+        }
+        return result.Values.ToList();
+    }
+
+    public async Task<List<Forum>> FollowedAsync(string owner, CancellationToken token)
+    {
+        var result = new Dictionary<string, Forum>(StringComparer.OrdinalIgnoreCase);
+        var visited = new HashSet<Uri>();
+        string? listPath = null;
+        Uri? first = null;
+        for (int i = 0; i < 100; i++)
+        {
+            var (uri, dom, _) = await CurrentAsync(owner, token);
+            var rows = await Task.Run(() => ExtractForums(dom), token);
+            var query = HttpUtility.ParseQueryString(uri.Query);
+            var middle = int.TryParse(query["page"] ?? query["pn"], out var pn) && pn > 1 ||
+                dom.QuerySelectorAll("a[href]").Any(a => Text(a) is "上一页" or "上页");
+            if (i == 0 && (rows.Count == 0 || middle) && lastList is { } saved &&
+                saved.Owner == owner && saved.First != uri)
+            {
+                await browser.NavigateAsync(saved.First, token);
+                continue;
+            }
+            if (first == null && middle)
+                throw new SiteException(Problem.Layout, "请从完整关注列表的第一页开始同步。");
+            if (rows.Count == 0)
+            {
+                var list = dom.QuerySelectorAll("a[href]").Where(a => Text(a) is "我关注的吧" or "我喜欢的吧" or "关注的吧")
+                    .Select(Link).FirstOrDefault(u => u != null && u.AbsolutePath.StartsWith("/i/"));
+                if (i == 0 && list != null) { await browser.NavigateAsync(list, token); continue; }
+                throw new SiteException(Problem.Layout, "未识别完整关注列表。请在账号管理中打开“我关注的吧”后重新同步，页面待适配。");
+            }
+            if (!visited.Add(uri)) throw new SiteException(Problem.Layout, "关注列表分页重复，已停止。");
+            first ??= uri;
+            foreach (var row in rows) result.TryAdd(row.Name, row);
+            var next = dom.QuerySelectorAll("a").FirstOrDefault(a => Text(a) is "下一页" or "下页");
+            if (next == null)
+            {
+                // 只复用本次会话中已验证的列表路径，绝不保存原始查询串。
+                if (first.AbsolutePath.StartsWith("/i/") && first.Query.Length == 0)
+                    lastList = (owner, new Uri(Home, first.AbsolutePath));
+                return result.Values.ToList();
+            }
+            listPath ??= uri.AbsolutePath;
+            var url = Link(next);
+            if (url == null || url.AbsolutePath != listPath || !listPath.StartsWith("/i/") || visited.Contains(url))
+                throw new SiteException(Problem.Layout, "无法安全确认下一页，已停止同步。");
+            await Task.Delay(700, token);
+            await browser.NavigateAsync(url, token);
+        }
+        throw new SiteException(Problem.Layout, "关注列表页数超出范围，请人工检查。");
+    }
+
+    public static Observation SignState(Uri url, IDocument dom, string name)
+    {
+        var label = Text(dom.QuerySelector(".card_title_fname,.forum-name,.forum_name,.forum-header h1"));
+        if (url.AbsolutePath != "/f" || !string.Equals(HttpUtility.ParseQueryString(url.Query)["kw"], name, StringComparison.OrdinalIgnoreCase)
+            || !(label == name || label == name + "吧"))
+            throw new SiteException(Problem.Layout, "无法核对贴吧名称，请人工检查。");
+        var area = dom.QuerySelector("#sign_mod");
+        if (area == null) throw new SiteException(Problem.MissingElement, "签到区域待适配。");
+        var already = area.QuerySelectorAll("a,button,span,div").Any(e => Text(e) is "已签" or "已签到" or "今日已签到" or "今日已签");
+        var action = area.QuerySelectorAll("button,a,[role=button]").Count(e => Text(e) is "签到" or "签到领经验");
+        var experience = Number(Text(dom.QuerySelector(".exp-value,.user-experience")), @"^(?:经验[:：]?\s*)?(\d+)");
+        return new(already ? true : action == 1 ? false : null, experience);
+    }
+
+    public async Task<Observation> InspectSignAsync(string owner, string forum, CancellationToken token)
+    {
+        await browser.NavigateAsync(ForumUri(forum), token);
+        var (uri, dom, _) = await CurrentAsync(owner, token);
+        return SignState(uri, dom, forum);
+    }
+
+    public async Task<bool> SubmitSignAsync(string owner, string forum, CancellationToken token)
+    {
+        var (uri, dom, account) = await CurrentAsync(owner, token);
+        if (SignState(uri, dom, forum).Completed != false) return false;
+        return await browser.ClickSignAsync(account.Display, forum, token);
+    }
+
+    public async Task<Observation> VerifySignAsync(string owner, string forum, CancellationToken token)
+    {
+        for (int i = 0; i < 4; i++)
+        {
+            await Task.Delay(1200, token);
+            var (uri, dom, _) = await CurrentAsync(owner, token);
+            var result = SignState(uri, dom, forum);
+            if (result.Completed == true) return result;
+        }
+        return new(null);
+    }
+}

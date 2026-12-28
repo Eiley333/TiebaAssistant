@@ -1,0 +1,183 @@
+using System.Text.Json;
+using System.Windows.Threading;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
+using TiebaAssistant.Core;
+using TiebaAssistant.Infrastructure;
+
+namespace TiebaAssistant.App;
+
+public sealed partial class BrowserService(JsonStore store) : IBrowser
+{
+    private WebView2? view;
+    private CoreWebView2 Web => view?.CoreWebView2 ??
+        throw new SiteException(Problem.Browser, "网页组件不可用，请检查 WebView2 运行时并重启软件。");
+    private Dispatcher UI => view?.Dispatcher ?? throw new SiteException(Problem.Browser, "浏览器尚未就绪。");
+    public event Action? Changed;
+    private bool navigating;
+    private ulong lastNavigation;
+    private string? blocked;
+
+    public async Task AttachAsync(WebView2 host, CancellationToken token)
+    {
+        view = host;
+        var version = await Task.Run(() => CoreWebView2Environment.GetAvailableBrowserVersionString(), token);
+        if (string.IsNullOrWhiteSpace(version)) throw new WebView2RuntimeNotFoundException();
+        var env = await CoreWebView2Environment.CreateAsync(null, store.Profile,
+            new CoreWebView2EnvironmentOptions { Language = "zh-CN" }).WaitAsync(TimeSpan.FromSeconds(35), token);
+        await host.EnsureCoreWebView2Async(env).WaitAsync(TimeSpan.FromSeconds(35), token);
+        Web.Settings.IsPasswordAutosaveEnabled = false;
+        Web.Settings.IsGeneralAutofillEnabled = false;
+        Web.Settings.IsWebMessageEnabled = false;
+        Web.Settings.AreHostObjectsAllowed = false;
+        Web.Settings.AreDevToolsEnabled = false;
+        Web.Settings.AreDefaultContextMenusEnabled = false;
+        Web.NavigationStarting += (_, e) =>
+        {
+            lastNavigation = e.NavigationId;
+            navigating = true;
+            blocked = null;
+            if (e.Uri != "about:blank" && !Allowed(e.Uri))
+            {
+                blocked = "已阻止非百度网页，请在官方网页中操作。";
+                e.Cancel = true;
+            }
+        };
+        Web.NavigationCompleted += (_, e) =>
+        {
+            if (lastNavigation != e.NavigationId) return;
+            navigating = false;
+            if (e.HttpStatusCode is 403 or 429) blocked = "访问受限，请在账号管理中人工处理。";
+            else if (!e.IsSuccess && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
+                blocked ??= "网页连接失败，请检查网络。";
+            Changed?.Invoke();
+        };
+        Web.NewWindowRequested += (_, e) =>
+        {
+            e.Handled = true;
+            if (e.IsUserInitiated && Allowed(e.Uri)) Web.Navigate(e.Uri);
+        };
+        Web.DownloadStarting += (_, e) => e.Cancel = true;
+        Web.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
+        Web.ProcessFailed += (_, _) => { blocked = "浏览器进程异常，请重新启动软件。"; Changed?.Invoke(); };
+    }
+
+    private static bool Allowed(string link) => Uri.TryCreate(link, UriKind.Absolute, out var u)
+        && u.Scheme == "https" && u.UserInfo.Length == 0 && u.IsDefaultPort
+        && (u.IdnHost == "baidu.com" || u.IdnHost.EndsWith(".baidu.com", StringComparison.Ordinal));
+
+    private Task<T> Dispatch<T>(Func<Task<T>> action, CancellationToken token) =>
+        UI.InvokeAsync(action, DispatcherPriority.Normal, token).Task.Unwrap();
+
+    public Task NavigateAsync(Uri location, CancellationToken token) => Dispatch(async () =>
+    {
+        if (!TiebaService.IsTieba(location)) throw new SiteException(Problem.Layout, "导航地址不受支持。");
+        var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ulong? id = null;
+        void Start(object? s, CoreWebView2NavigationStartingEventArgs e) => id ??= e.NavigationId;
+        void End(object? s, CoreWebView2NavigationCompletedEventArgs e)
+        {
+            if (id != e.NavigationId) return;
+            if (blocked != null && e.HttpStatusCode is 403 or 429)
+                completed.TrySetException(new SiteException(Problem.Restricted, blocked));
+            else if (!e.IsSuccess || e.HttpStatusCode >= 400)
+                completed.TrySetException(new SiteException(e.HttpStatusCode is >=400 and <500
+                    ? Problem.Layout : Problem.Network, "网页未能加载，请检查网络或页面地址。"));
+            else completed.TrySetResult();
+        }
+        var core = Web;
+        core.NavigationStarting += Start;
+        core.NavigationCompleted += End;
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            core.Navigate(location.AbsoluteUri);
+            await completed.Task.WaitAsync(TimeSpan.FromSeconds(30), token);
+            await Task.Delay(750, token);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or TimeoutException)
+        {
+            core.Stop();
+            throw;
+        }
+        finally { core.NavigationStarting -= Start; core.NavigationCompleted -= End; }
+        return true;
+    }, token);
+
+    public Task<Document> ReadAsync(CancellationToken token) => Dispatch(async () =>
+    {
+        token.ThrowIfCancellationRequested();
+        if (blocked != null) throw new SiteException(blocked.Contains("连接") ? Problem.Network : Problem.Restricted, blocked);
+        if (navigating) throw new SiteException(Problem.Layout, "网页仍在加载，请稍后重新检测。");
+        var uri = new Uri(Web.Source);
+        if (!TiebaService.IsTieba(uri)) return new Document(uri, "");
+        var generation = lastNavigation;
+        var json = await Web.ExecuteScriptAsync(Snapshot).WaitAsync(TimeSpan.FromSeconds(8), token);
+        if (generation != lastNavigation || navigating || Web.Source != uri.AbsoluteUri)
+            throw new SiteException(Problem.Layout, "页面已变化，请重新确认。");
+        var html = await Task.Run(() => JsonSerializer.Deserialize<string>(json), token);
+        return new Document(uri, html ?? throw new SiteException(Problem.Layout, "无法识别页面，待适配。"));
+    }, token);
+
+    public Task ClearAsync(CancellationToken token) => Dispatch(async () =>
+    {
+        token.ThrowIfCancellationRequested();
+        Web.Stop();
+        Web.Navigate("about:blank");
+        await Web.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.AllProfile)
+            .WaitAsync(TimeSpan.FromSeconds(30), token);
+        return true;
+    }, token);
+
+    // 只投影可见的业务节点，不取表单值、脚本、Cookie 或原始链接查询串。
+    private const string Snapshot = """
+    (() => {
+      if (location.origin !== 'https://tieba.baidu.com') return null;
+      const visible = e => e.getClientRects().length && getComputedStyle(e).visibility === 'visible';
+      const out = document.implementation.createHTMLDocument('');
+      if (/安全验证|访问受限|访问太频繁/.test(document.title) ||
+          [...document.querySelectorAll('iframe,[role=dialog],.dialog,.tang-popup,.error,.error_text,.toast,.verify-wrap,.captcha')].some(e =>
+          visible(e) && (/captcha|verify/.test(e.src || '') || /验证码|安全验证|操作频繁|访问受限|已被禁言|禁止回复|没有权限|帖子已关闭|无权操作|帖子不存在|已被删除/.test(e.innerText)))) {
+          out.body.setAttribute('data-ta-blocked','1');
+          return out.documentElement.outerHTML;
+      }
+      if ([...document.querySelectorAll('a,button')].some(e=>visible(e) && e.innerText.trim()==='登录' && e.getBoundingClientRect().top < 180))
+          out.body.setAttribute('data-ta-login','1');
+      let budget=24000;
+      if (/^\/p\/\d+$/.test(location.pathname)) {
+        const editors=[...document.querySelectorAll('#ueditor_replace[contenteditable=true],.poster_body [contenteditable=true]')].filter(visible);
+        const buttons=[...document.querySelectorAll('.poster_body .poster_submit,#tb_rich_poster_container .poster_submit')].filter(e=>visible(e) && ['发表','发表回复'].includes(e.innerText.trim()));
+        if(editors.length===1 && !editors[0].innerText.trim() && buttons.length===1) out.body.setAttribute('data-ta-editor','1');
+        if([...document.querySelectorAll('.poster_body,.core_title,.error,.p_postlist .notice,.thread-notice,.pb_content .tip')].some(e=>visible(e) && /帖子已关闭|禁止回复|禁言|无权|没有权限|已被删除|验证码|无法回复/.test(e.innerText)))
+          out.body.setAttribute('data-ta-blocked','1');
+      }
+      function copy(e, p){
+        if (--budget < 0) throw new Error();
+        if(e.nodeType === 3) { p.append(e.textContent.slice(0,5001)); return; }
+        if(e.nodeType !== 1 || e.matches('script,style,form,input,textarea,select,img,svg,iframe,[contenteditable=true]') || !visible(e)) return;
+        if(e.localName==='br'){p.append('\n');return;}
+        const x=out.createElement(e.localName);
+        if(e.id && /^[\w-]{1,50}$/.test(e.id)) x.id=e.id;
+        if(typeof e.className==='string') x.className=e.className.slice(0,200);
+        if(e.matches('a[href]')){
+          try {
+            const u=new URL(e.href);
+            if(u.origin===location.origin && /^\/(?:f$|p\/\d+|home\/|i\/)/.test(u.pathname)){
+              const q=new URLSearchParams();
+              for(const key of ['kw','pn','page','ie','type']) if(u.searchParams.has(key)) q.set(key,u.searchParams.get(key));
+              x.setAttribute('href',u.pathname+(q.size?'?'+q:''));
+            }
+          } catch { /* 无效链接不参与导航 */ }
+        }
+        p.append(x);
+        for(const child of e.childNodes) copy(child,x);
+      }
+      const roots='#userbar,.u_menu,.userbar,.user-info,header,.u_login,#sign_mod,.sign_mod_bright,.card_title,.card_title_fname,.forum-name,.forum_name,.forum-header,.forum_table,.follow-forums,.forum-list,.like_forum,.u-f-item,table,.pagination,.pagination-default,.pager,#thread_list,.threadlist_title,.thread-title,.threadlist_title a,.post-title,.core_title,.p_postlist,.l_posts_num,.editor-message,.toast,[role=alert],.dialog,.error_text,.sign_title,.exp-value,.user-experience,h1,h2,h3';
+      for(const e of document.querySelectorAll(roots))
+         if(!e.parentElement?.closest(roots)) copy(e,out.body);
+      for(const a of document.querySelectorAll('a[href]'))
+         if(visible(a) && ['我关注的吧','关注的吧','我喜欢的吧','我的贴吧','下一页','下页','上一页','上页'].includes(a.innerText.trim()) && !a.closest(roots)) copy(a,out.body);
+      return out.documentElement.outerHTML;
+    })()
+    """;
+}
