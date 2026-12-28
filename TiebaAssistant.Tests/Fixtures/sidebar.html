@@ -1,0 +1,24 @@
+<div class="top-nav-bar"><div class="user-or-login"><img class="user-avatar" width="30" height="30" alt="头像"></div></div>
+<div class="left-nav-wrapper">
+  <div class="main"><a class="menu-item" href="/home/main?id=fixture">我的</a></div>
+  <div class="list-container-wrapper-nav">
+    <div class="list-title">我关注的吧</div>
+    <div class="list-wrapper" id="rows">
+      <div class="list-item"><a class="forum-card-wrapper" href="/f?kw=甲">甲吧</a></div>
+    </div>
+    <div class="list-load-more" onclick="expandPage(this)">展开全部</div>
+  </div>
+  <div class="list-container-wrapper-nav">
+    <div class="list-title">推荐</div>
+    <div class="list-wrapper"><div class="list-item"><a class="forum-card-wrapper" href="/f?kw=错误">错误吧</a></div></div>
+  </div>
+</div>
+<script>
+const pages = ['乙','丙'];
+function expandPage(control) {
+  const name = pages.shift();
+  document.querySelector('#rows').insertAdjacentHTML('beforeend',
+    '<div class="list-item"><a class="forum-card-wrapper" href="/f?kw='+name+'">'+name+'吧</a></div>');
+  if (!pages.length) control.remove();
+}
+</script>

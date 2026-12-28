@@ -99,6 +99,7 @@ public class PageTests
         public Uri Location = url;
         public Task NavigateAsync(Uri location, CancellationToken token) { Location = location; return Task.CompletedTask; }
         public Task<Document> ReadAsync(CancellationToken token) => Task.FromResult(new Document(Location, Location.Query.Length == 0 ? first : second));
+        public Task<bool> ExpandFollowedAsync(CancellationToken token) => Task.FromResult(false);
         public Task ClearAsync(CancellationToken token) => throw new NotSupportedException();
         public Task<bool> ClickSignAsync(string display, string forum, CancellationToken token) => throw new NotSupportedException();
         public Task<bool> ClickReplyAsync(string display, Post post, CancellationToken token) => throw new NotSupportedException();

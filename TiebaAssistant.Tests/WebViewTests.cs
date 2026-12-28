@@ -44,6 +44,7 @@ public sealed class WebViewTests
             ["/"] = PageTests.Html("auth"), ["/f"] = PageTests.Html("auth") + PageTests.Html("forum"),
             ["/p/123"] = PageTests.Html("auth") + PageTests.Html("thread"),
             ["/i/fixture"] = PageTests.Html("auth") + PageTests.Html("page1"),
+            ["/sidebar"] = PageTests.Html("sidebar"),
             ["/verify"] = PageTests.Html("challenge")
         };
         var win = new Window { ShowInTaskbar = false, ShowActivated = false, Width = 900, Height = 600, Opacity = 0 };
@@ -85,6 +86,12 @@ public sealed class WebViewTests
                 Assert.False((await site.InspectReplyAsync(account.Owner, post, token)).Completed);
                 Assert.True(await site.SubmitReplyAsync(account.Owner, post, token));
                 Assert.True((await site.VerifyReplyAsync(account.Owner, post, token)).Completed);
+                await browser.NavigateAsync(new(TiebaService.Home, "/sidebar"), token);
+                var modern = await site.AccountAsync(false, token);
+                Assert.Equal(LoginState.Authenticated, modern.State);
+                var followed = await site.FollowedAsync(modern.Owner, token);
+                Assert.Equal(["甲", "乙", "丙"], followed.Select(f => f.Name));
+                Assert.All(followed, f => Assert.Null(f.Signed));
                 await browser.NavigateAsync(new(TiebaService.Home, "/verify"), token);
                 Assert.Equal(LoginState.Challenge, (await site.AccountAsync(false, token)).State);
                 await view.CoreWebView2.ExecuteScriptAsync("localStorage.setItem('fixture','ok')");

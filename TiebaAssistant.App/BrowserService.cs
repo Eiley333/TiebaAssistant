@@ -26,6 +26,12 @@ public sealed partial class BrowserService(JsonStore store) : IBrowser
         var env = await CoreWebView2Environment.CreateAsync(null, store.Profile,
             new CoreWebView2EnvironmentOptions { Language = "zh-CN" }).WaitAsync(TimeSpan.FromSeconds(35), token);
         await host.EnsureCoreWebView2Async(env).WaitAsync(TimeSpan.FromSeconds(35), token);
+        void FitPage()
+        {
+            if (host.ActualWidth > 0) host.ZoomFactor = Math.Clamp(host.ActualWidth / 1360, 0.45, 0.9);
+        }
+        host.SizeChanged += (_, _) => FitPage();
+        FitPage();
         Web.Settings.IsPasswordAutosaveEnabled = false;
         Web.Settings.IsGeneralAutofillEnabled = false;
         Web.Settings.IsWebMessageEnabled = false;
@@ -92,7 +98,30 @@ public sealed partial class BrowserService(JsonStore store) : IBrowser
         {
             token.ThrowIfCancellationRequested();
             core.Navigate(location.AbsoluteUri);
-            await completed.Task.WaitAsync(TimeSpan.FromSeconds(30), token);
+            // 主页广告等资源可能延迟加载。仅在主文档成功且本人侧栏就绪时提前读取。
+            if (location == TiebaService.Home)
+            {
+                for (var attempt = 0; attempt < 10 && !completed.Task.IsCompleted; attempt++)
+                {
+                    await Task.WhenAny(completed.Task, Task.Delay(500, token));
+                    token.ThrowIfCancellationRequested();
+                    if (completed.Task.IsCompleted || id != lastNavigation || blocked != null) continue;
+                    var ready = await core.ExecuteScriptAsync("""
+                      location.href==='https://tieba.baidu.com/' &&
+                      performance.getEntriesByType('navigation')[0]?.responseStatus===200 &&
+                      document.readyState!=='loading' &&
+                      !!document.querySelector('.top-nav-bar .user-or-login img.user-avatar') &&
+                      !!document.querySelector('.left-nav-wrapper .main a.menu-item[href*="/home/main"]') &&
+                      !!document.querySelector('.left-nav-wrapper .list-item a.forum-card-wrapper')
+                      """).WaitAsync(TimeSpan.FromSeconds(3), token);
+                    if (ready == "true" && id == lastNavigation && blocked == null)
+                    {
+                        navigating = false;
+                        completed.TrySetResult();
+                    }
+                }
+            }
+            await completed.Task.WaitAsync(TimeSpan.FromSeconds(45), token);
             await Task.Delay(750, token);
         }
         catch (Exception ex) when (ex is OperationCanceledException or TimeoutException)
@@ -118,6 +147,24 @@ public sealed partial class BrowserService(JsonStore store) : IBrowser
         var html = await Task.Run(() => JsonSerializer.Deserialize<string>(json), token);
         return new Document(uri, html ?? throw new SiteException(Problem.Layout, "无法识别页面，待适配。"));
     }, token);
+
+    public Task<bool> ExpandFollowedAsync(CancellationToken token) => Dispatch(async () =>
+    {
+        if (navigating || blocked != null) return false;
+        var result = await Web.ExecuteScriptAsync("""
+          (() => {
+            if(location.origin!=='https://tieba.baidu.com'||document.querySelector('[role=dialog],.captcha,.verify-wrap'))return false;
+            const controls=[...document.querySelectorAll('.left-nav-wrapper .list-container-wrapper-nav')]
+              .filter(s=>s.querySelector('.list-title')?.innerText.trim()==='我关注的吧')
+              .map(s=>s.querySelector('div.list-load-more'))
+              .filter(b=>b?.getClientRects().length && b.innerText.trim()==='展开全部');
+            if(controls.length!==1)return false;
+            controls[0].click();
+            return true;
+          })()
+          """).WaitAsync(TimeSpan.FromSeconds(8),token);
+        return result == "true";
+    },token);
 
     public Task ClearAsync(CancellationToken token) => Dispatch(async () =>
     {
@@ -171,6 +218,33 @@ public sealed partial class BrowserService(JsonStore store) : IBrowser
         }
         p.append(x);
         for(const child of e.childNodes) copy(child,x);
+      }
+      const nav=document.querySelector('.left-nav-wrapper');
+      const avatar=document.querySelector('.top-nav-bar .user-or-login img.user-avatar');
+      if(nav && visible(nav) && avatar && visible(avatar)){
+        const me=[...nav.querySelectorAll('.main a.menu-item')].filter(a=>visible(a) && a.innerText.trim()==='我的' &&
+          a.origin===location.origin && a.pathname==='/home/main');
+        const id=me.length===1 && new URL(me[0].href).searchParams.get('id');
+        if(id && id.length<=180){
+          out.body.setAttribute('data-ta-profile',id);
+          const sections=[...nav.querySelectorAll('.list-container-wrapper-nav')].filter(s=>
+            visible(s) && s.querySelector('.list-title')?.innerText.trim()==='我关注的吧');
+          if(sections.length===1){
+            const box=sections[0];
+            const list=out.createElement('ul');
+            list.className='follow-forums';
+            for(const a of box.querySelectorAll('.list-wrapper .list-item a.forum-card-wrapper')){
+              if(!visible(a))continue;
+              const item=out.createElement('li');
+              copy(a,item);
+              list.append(item);
+            }
+            const more=box.querySelector('.list-load-more');
+            if(more && visible(more))list.setAttribute('data-ta-more',more.innerText.trim());
+            out.body.append(list);
+          }
+          if(location.pathname==='/')return out.documentElement.outerHTML;
+        }
       }
       const roots='#userbar,.u_menu,.userbar,.user-info,header,.u_login,#sign_mod,.sign_mod_bright,.card_title,.card_title_fname,.forum-name,.forum_name,.forum-header,.forum_table,.follow-forums,.forum-list,.like_forum,.u-f-item,table,.pagination,.pagination-default,.pager,#thread_list,.threadlist_title,.thread-title,.threadlist_title a,.post-title,.core_title,.p_postlist,.l_posts_num,.editor-message,.toast,[role=alert],.dialog,.error_text,.sign_title,.exp-value,.user-experience,h1,h2,h3';
       for(const e of document.querySelectorAll(roots))

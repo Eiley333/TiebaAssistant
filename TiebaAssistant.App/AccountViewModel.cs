@@ -98,7 +98,7 @@ public partial class ShellViewModel
         ActionTitle = LoggedIn ? "前往签到" : "前往登录";
         AccountHelp = info.State switch
         {
-            LoginState.Authenticated => "已识别账号，可前往贴吧签到。若无法同步，请先在网页中打开完整的关注列表。",
+            LoginState.Authenticated => "已识别账号，可前往贴吧签到并同步关注。账号标识为个人主页编号的摘要。",
             LoginState.LoggedOut => "请在官方网页中完成登录，然后点击“检测当前页面”。",
             LoginState.Challenge => "需要人工验证，任务已停止。请在网页中按官方提示操作。",
             _ => "页面待适配或尚未加载。请返回贴吧首页，检查登录后重新检测。"

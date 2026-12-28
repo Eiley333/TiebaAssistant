@@ -28,6 +28,11 @@ public sealed partial class TiebaService(IBrowser browser) : ITiebaService
         var links = dom.QuerySelectorAll("#userbar a, .u_menu a, .userbar a, .user-info a, header a, a.u_login, .userbar button");
         if (links.Any(a => Text(a) is "登录" or "立即登录" or "请登录") || dom.QuerySelector("[data-ta-login]") != null)
             return new(LoginState.LoggedOut);
+        if (dom.Body?.GetAttribute("data-ta-profile") is { Length: > 0 and <= 180 } profile)
+        {
+            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("profile:" + profile)));
+            return new(LoginState.Authenticated, "已登录 · " + hash[..6], hash);
+        }
         if (names.Count == 1 && links.Any(a => Text(a) == "退出" ||
             a.GetAttribute("href")?.StartsWith("/home/main", StringComparison.Ordinal) == true))
         {

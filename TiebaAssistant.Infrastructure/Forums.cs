@@ -74,6 +74,34 @@ public sealed partial class TiebaService
         for (int i = 0; i < 100; i++)
         {
             var (uri, dom, _) = await CurrentAsync(owner, token);
+            var section = dom.QuerySelector(".follow-forums");
+            if (section != null && dom.Body?.HasAttribute("data-ta-profile") == true)
+            {
+                for (var batch = 0; batch < 100; batch++)
+                {
+                    var previous = section.QuerySelectorAll("li").Length;
+                    var more = section.GetAttribute("data-ta-more");
+                    if (more is null or "收起" or "收起全部")
+                    {
+                        var all = await Task.Run(() => ExtractForums(dom), token);
+                        if (all.Count == 0 || all.Count != previous)
+                            throw new SiteException(Problem.Layout, "列表有重复或无法识别的贴吧，请核对。");
+                        return all;
+                    }
+                    if (more != "展开全部" || !await browser.ExpandFollowedAsync(token))
+                        throw new SiteException(Problem.Layout, "无法确认关注列表是否完整，请查看官网侧栏。");
+                    for (var poll = 0; poll < 8; poll++)
+                    {
+                        await Task.Delay(750, token);
+                        (uri, dom, _) = await CurrentAsync(owner, token);
+                        section = dom.QuerySelector(".follow-forums")
+                            ?? throw new SiteException(Problem.Layout, "关注区域已变化，请重新检测。");
+                        if (section.QuerySelectorAll("li").Length > previous) break;
+                        if (poll == 7) throw new SiteException(Problem.Layout, "展开后没有新增条目，已停止。");
+                    }
+                }
+                throw new SiteException(Problem.Layout, "展开批次超出范围，请人工检查。");
+            }
             var rows = await Task.Run(() => ExtractForums(dom), token);
             var query = HttpUtility.ParseQueryString(uri.Query);
             var middle = int.TryParse(query["page"] ?? query["pn"], out var pn) && pn > 1 ||

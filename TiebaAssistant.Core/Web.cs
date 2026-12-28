@@ -8,6 +8,7 @@ public interface IBrowser
 {
     Task NavigateAsync(Uri location, CancellationToken token);
     Task<Document> ReadAsync(CancellationToken token);
+    Task<bool> ExpandFollowedAsync(CancellationToken token);
     Task ClearAsync(CancellationToken token);
     Task<bool> ClickSignAsync(string display, string forum, CancellationToken token);
     Task<bool> ClickReplyAsync(string display, Post post, CancellationToken token);
