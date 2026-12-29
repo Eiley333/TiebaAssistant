@@ -66,6 +66,51 @@
   <Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="VerticalContentAlignment" Value="Center"/>
   <Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Padding" Value="6,0"/>
  </Style>
+ <Style x:Key="ForumCheck" TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
+  <Setter Property="HorizontalAlignment" Value="Center"/>
+  <Setter Property="Cursor" Value="Hand"/>
+  <Setter Property="Template">
+   <Setter.Value>
+    <ControlTemplate TargetType="CheckBox">
+     <Grid Background="Transparent" Width="30" Height="30">
+      <Border x:Name="Box" Width="18" Height="18" CornerRadius="5" BorderThickness="1.5"
+              Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Muted}">
+       <Path x:Name="Tick" Visibility="Collapsed" Stroke="White" StrokeThickness="2"
+             StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+             HorizontalAlignment="Center" VerticalAlignment="Center" Data="M1,5 L4,8 L11,1"/>
+      </Border>
+     </Grid>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True">
+       <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Blue}"/>
+       <Setter TargetName="Box" Property="Background" Value="{DynamicResource Tint}"/>
+      </Trigger>
+      <Trigger Property="IsChecked" Value="True">
+       <Setter TargetName="Box" Property="BorderBrush" Value="#2864E8"/>
+       <Setter TargetName="Box" Property="Background" Value="#2864E8"/>
+       <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
+      </Trigger>
+      <Trigger Property="IsEnabled" Value="False">
+       <Setter TargetName="Box" Property="Opacity" Value="0.45"/>
+      </Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value>
+  </Setter>
+ </Style>
+ <Style TargetType="ProgressBar">
+  <Setter Property="Height" Value="8"/>
+  <Setter Property="Template">
+   <Setter.Value>
+    <ControlTemplate TargetType="ProgressBar">
+     <Grid>
+      <Border x:Name="PART_Track" Background="{TemplateBinding Background}" CornerRadius="4"/>
+      <Border x:Name="PART_Indicator" HorizontalAlignment="Left" Background="{TemplateBinding Foreground}" CornerRadius="4"/>
+     </Grid>
+    </ControlTemplate>
+   </Setter.Value>
+  </Setter>
+ </Style>
  <Style TargetType="DataGrid">
   <Setter Property="AutoGenerateColumns" Value="False"/><Setter Property="CanUserAddRows" Value="False"/>
   <Setter Property="CanUserDeleteRows" Value="False"/><Setter Property="IsReadOnly" Value="True"/>
@@ -82,6 +127,10 @@
  <Style TargetType="DataGridColumnHeader">
   <Setter Property="Background" Value="{DynamicResource Canvas}"/><Setter Property="Foreground" Value="{DynamicResource Muted}"/>
   <Setter Property="Padding" Value="2,6"/><Setter Property="BorderThickness" Value="0"/>
+ </Style>
+ <Style x:Key="CenteredHeader" TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
+  <Setter Property="HorizontalContentAlignment" Value="Center"/>
+  <Setter Property="VerticalContentAlignment" Value="Center"/>
  </Style>
  <Style TargetType="ListBoxItem" x:Key="Nav">
   <Setter Property="Foreground" Value="{DynamicResource Muted}"/><Setter Property="Cursor" Value="Hand"/>

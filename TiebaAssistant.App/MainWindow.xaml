@@ -2,6 +2,14 @@
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:wv="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
  Title="贴吧助手" FontFamily="Microsoft YaHei UI" FontSize="14" Language="zh-CN"
  Background="{DynamicResource Canvas}" Foreground="{DynamicResource Ink}" Width="1140" Height="768" MinWidth="970" MinHeight="650" WindowStartupLocation="CenterScreen" UseLayoutRounding="True">
+ <Window.Resources>
+  <Style x:Key="CenteredCellText" TargetType="TextBlock" BasedOn="{x:Static DataGridTextColumn.DefaultElementStyle}">
+   <Setter Property="TextAlignment" Value="Center"/>
+   <Setter Property="VerticalAlignment" Value="Center"/>
+   <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+   <Setter Property="ToolTip" Value="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+  </Style>
+ </Window.Resources>
  <Grid>
   <Grid.ColumnDefinitions><ColumnDefinition Width="198"/><ColumnDefinition/></Grid.ColumnDefinitions>
   <Border Background="{DynamicResource Surface}" BorderThickness="0,0,1,0" BorderBrush="{DynamicResource Line}" Padding="16,26,16,20">
@@ -43,7 +51,7 @@
  <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,16">
   <StackPanel>
    <DockPanel><TextBlock Text="{Binding ProgressLabel}" Style="{StaticResource Hint}" DockPanel.Dock="Right"/><TextBlock Style="{StaticResource Heading}" Text="签到进度"/></DockPanel>
-   <ProgressBar Value="{Binding Progress}" Background="{DynamicResource Canvas}" Foreground="#3575F6" BorderThickness="0" Height="8" Margin="0,18,0,16"/>
+   <ProgressBar Value="{Binding Progress}" Background="{DynamicResource Canvas}" Foreground="#3575F6" BorderThickness="0" Margin="0,18,0,16"/>
    <DockPanel><Button Content="{Binding ActionTitle}" Command="{Binding OverviewCommand}" DockPanel.Dock="Right" Margin="0" Style="{StaticResource Primary}"/>
    <TextBlock Text="{Binding NextRun}" Style="{StaticResource Hint}"/></DockPanel>
   </StackPanel>
@@ -99,17 +107,17 @@
   <ComboBox Margin="10,0,0,0" Width="140" VerticalContentAlignment="Center" ItemsSource="{Binding Filters}" SelectedIndex="{Binding Filter}"/>
   <TextBlock HorizontalAlignment="Right" Style="{StaticResource Hint}" Text="{Binding ProgressLabel}"/>
  </DockPanel>
- <ProgressBar DockPanel.Dock="Top" Height="5" BorderThickness="0" Value="{Binding Progress}" Background="{DynamicResource Canvas}" Foreground="#2864E8" Margin="0,0,0,12"/>
- <Grid><DataGrid ItemsSource="{Binding VisibleForums}">
+ <ProgressBar DockPanel.Dock="Top" BorderThickness="0" Value="{Binding Progress}" Background="{DynamicResource Canvas}" Foreground="#2864E8" Margin="0,0,0,12"/>
+ <Grid><DataGrid ColumnHeaderStyle="{StaticResource CenteredHeader}" ItemsSource="{Binding VisibleForums}">
   <DataGrid.Columns>
    <DataGridTemplateColumn Width="50" Header="选择" SortMemberPath="Selected"><DataGridTemplateColumn.CellTemplate><DataTemplate>
-    <CheckBox HorizontalAlignment="Center" IsChecked="{Binding Selected,UpdateSourceTrigger=PropertyChanged}"/>
+    <CheckBox Style="{StaticResource ForumCheck}" AutomationProperties.Name="{Binding Name}" IsChecked="{Binding Selected,UpdateSourceTrigger=PropertyChanged}"/>
    </DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
-   <DataGridTextColumn Header="贴吧名称" Binding="{Binding Name}" Width="1.3*"/>
-   <DataGridTextColumn Header="等级" Binding="{Binding Level,TargetNullValue=未知}" Width="66"/>
-   <DataGridTextColumn Header="经验" Binding="{Binding Experience,TargetNullValue=未知}" Width="85"/>
-   <DataGridTextColumn Header="签到状态" Binding="{Binding State}" Width="116"/>
-   <DataGridTextColumn Header="说明" Binding="{Binding Detail}" Width="2*"/>
+   <DataGridTextColumn Header="贴吧名称" Binding="{Binding Name}" Width="1.3*" ElementStyle="{StaticResource CenteredCellText}"/>
+   <DataGridTextColumn Header="等级" Binding="{Binding Level,TargetNullValue=未知}" Width="66" ElementStyle="{StaticResource CenteredCellText}"/>
+   <DataGridTextColumn Header="经验" Binding="{Binding Experience,TargetNullValue=未知}" Width="85" ElementStyle="{StaticResource CenteredCellText}"/>
+   <DataGridTextColumn Header="签到状态" Binding="{Binding State}" Width="116" ElementStyle="{StaticResource CenteredCellText}"/>
+   <DataGridTextColumn Header="说明" Binding="{Binding Detail}" Width="2*" ElementStyle="{StaticResource CenteredCellText}"/>
   </DataGrid.Columns>
  </DataGrid>
 <StackPanel VerticalAlignment="Center" IsHitTestVisible="False">
@@ -189,17 +197,17 @@
 <Grid ><Grid.Style><Style TargetType="Grid"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Page}" Value="4"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></Grid.Style><Border Style="{StaticResource Card}" Padding="16">
 <DockPanel>
  <TextBlock DockPanel.Dock="Bottom" Text="每个任务保留最新核验结果。经验变化仅在网页提供前后数值时显示。" Style="{StaticResource Hint}" Margin="0,14,0,0"/>
- <Grid><DataGrid ItemsSource="{Binding History}" RowHeight="52" IsReadOnly="True">
+ <Grid><DataGrid ColumnHeaderStyle="{StaticResource CenteredHeader}" ItemsSource="{Binding History}" RowHeight="52" IsReadOnly="True">
   <DataGrid.Columns>
-   <DataGridTextColumn Header="本地时间" Width="122" Binding="{Binding Time}" SortMemberPath="At"/>
-   <DataGridTextColumn Header="任务" Width="58" Binding="{Binding Activity}"/>
+   <DataGridTextColumn ElementStyle="{StaticResource CenteredCellText}" Header="本地时间" Width="122" Binding="{Binding Time}" SortMemberPath="At"/>
+   <DataGridTextColumn ElementStyle="{StaticResource CenteredCellText}" Header="任务" Width="58" Binding="{Binding Activity}"/>
    <DataGridTemplateColumn Header="目标" Width="1.1*" SortMemberPath="Target"><DataGridTemplateColumn.CellTemplate><DataTemplate>
-    <TextBlock Text="{Binding Target}" ToolTip="{Binding Target}"/>
+    <TextBlock Text="{Binding Target}" Style="{StaticResource CenteredCellText}"/>
    </DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
-   <DataGridTextColumn Header="状态" Width="110" Binding="{Binding State}"/>
-   <DataGridTextColumn Header="经验变化" Width="78" Binding="{Binding Gain}" SortMemberPath="ExperienceDelta"/>
+   <DataGridTextColumn ElementStyle="{StaticResource CenteredCellText}" Header="状态" Width="110" Binding="{Binding State}"/>
+   <DataGridTextColumn ElementStyle="{StaticResource CenteredCellText}" Header="经验变化" Width="78" Binding="{Binding Gain}" SortMemberPath="ExperienceDelta"/>
    <DataGridTemplateColumn Header="执行结果" Width="1.7*" SortMemberPath="Note"><DataGridTemplateColumn.CellTemplate><DataTemplate>
-    <TextBlock Text="{Binding Note}" ToolTip="{Binding Note}" TextWrapping="Wrap"/>
+    <TextBlock Text="{Binding Note}" Style="{StaticResource CenteredCellText}" TextWrapping="Wrap"/>
    </DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
   </DataGrid.Columns>
  </DataGrid>
