@@ -111,7 +111,7 @@
  <Grid><DataGrid ColumnHeaderStyle="{StaticResource CenteredHeader}" ItemsSource="{Binding VisibleForums}">
   <DataGrid.Columns>
    <DataGridTemplateColumn Width="50" Header="选择" SortMemberPath="Selected"><DataGridTemplateColumn.CellTemplate><DataTemplate>
-    <CheckBox Style="{StaticResource ForumCheck}" AutomationProperties.Name="{Binding Name}" IsChecked="{Binding Selected,UpdateSourceTrigger=PropertyChanged}"/>
+    <CheckBox HorizontalAlignment="Center" AutomationProperties.Name="{Binding Name}" IsChecked="{Binding Selected,UpdateSourceTrigger=PropertyChanged}"/>
    </DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
    <DataGridTextColumn Header="贴吧名称" Binding="{Binding Name}" Width="1.3*" ElementStyle="{StaticResource CenteredCellText}"/>
    <DataGridTextColumn Header="等级" Binding="{Binding Level,TargetNullValue=未知}" Width="66" ElementStyle="{StaticResource CenteredCellText}"/>
