@@ -43,6 +43,7 @@ public sealed class WebViewTests
         {
             ["/"] = PageTests.Html("auth"), ["/f"] = PageTests.Html("auth") + PageTests.Html("forum"),
             ["/p/123"] = PageTests.Html("auth") + PageTests.Html("thread"),
+            ["/p/456"] = PageTests.Html("sidebar") + PageTests.Html("modern-thread"),
             ["/i/fixture"] = PageTests.Html("auth") + PageTests.Html("page1"),
             ["/sidebar"] = PageTests.Html("sidebar"),
             ["/verify"] = PageTests.Html("challenge")
@@ -78,7 +79,6 @@ public sealed class WebViewTests
                 Assert.Equal(LoginState.Authenticated, account.State);
                 await browser.NavigateAsync(new(TiebaService.Home, "/i/fixture"), token);
                 Assert.Equal(3, (await site.FollowedAsync(account.Owner, token)).Count);
-                Assert.Equal(2, (await site.SearchAsync("旅行","水楼 闲聊", token)).Count);
                 Assert.False((await site.InspectSignAsync(account.Owner, "旅行", token)).Completed);
                 Assert.True(await site.SubmitSignAsync(account.Owner, "旅行", token));
                 Assert.True((await site.VerifySignAsync(account.Owner, "旅行", token)).Completed);
@@ -106,6 +106,14 @@ public sealed class WebViewTests
                 fixtures["/f"] = fixtures["/f"].Replace(">签到<", ">连签1天<").Replace("40/200", "42/200");
                 Assert.Equal(new Observation(true, 42, 6), await site.VerifySignAsync(modern.Owner, "旅行", token));
                 Assert.False(await site.SubmitSignAsync(modern.Owner, "旅行", token));
+                var bound = await site.ReadPostAsync(modern.Owner, "旅行", "https://tieba.baidu.com/p/456", token);
+                Assert.Equal("周末去哪玩", bound.Title);
+                bound = bound with { Draft = "仅供离线测试" };
+                Assert.False((await site.InspectReplyAsync(modern.Owner, bound, token)).Completed);
+                Assert.False(await browser.ClickReplyAsync(modern.Display, bound, token, "different"));
+                Assert.True(await site.SubmitReplyAsync(modern.Owner, bound, token));
+                Assert.True((await site.VerifyReplyAsync(modern.Owner, bound, token)).Completed);
+                Assert.False(await site.SubmitReplyAsync(modern.Owner, bound, token));
                 await browser.NavigateAsync(new(TiebaService.Home, "/verify"), token);
                 Assert.Equal(LoginState.Challenge, (await site.AccountAsync(false, token)).State);
                 await view.CoreWebView2.ExecuteScriptAsync("localStorage.setItem('fixture','ok')");

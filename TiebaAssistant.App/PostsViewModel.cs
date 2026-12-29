@@ -7,14 +7,14 @@ namespace TiebaAssistant.App;
 
 public partial class PostRow(Post post) : ObservableObject
 {
-    public string Title => post.Title;
+    [ObservableProperty] private string title = post.Title;
     public string Url => post.Url;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(Star))] private bool favorite = post.Favorite;
     [ObservableProperty] private string draft = post.Draft;
     [ObservableProperty] private string state = "未发送";
     [ObservableProperty] private string result = "尚无回复记录";
     public string Star => Favorite ? "★" : "☆";
-    public Post Snapshot() => new(Title, Url, Favorite, Draft);
+    public Post Snapshot() => new(Title, Url, Favorite, Draft, post.Forum);
 }
 
 public interface IPreview
@@ -29,14 +29,16 @@ public sealed record ForumChoice(string Name, bool Saved, bool Followed)
 
 public partial class ShellViewModel
 {
-    private readonly List<string> savedForums = [];
+    private Targets targets = new(new());
+    private readonly Dictionary<string, ObservableCollection<PostRow>> groups = new(StringComparer.OrdinalIgnoreCase);
+    private IEnumerable<string> SavedForums => groups.Keys;
     private bool triedFollowed;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ForumSuggestions), nameof(CanRemoveForum))]
     private IReadOnlyList<ForumChoice> forumChoices = [];
-    public ObservableCollection<PostRow> Posts { get; } = [];
+    [ObservableProperty] private ObservableCollection<PostRow> posts = [];
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ForumSuggestions), nameof(CanRemoveForum))]
     private string forumName = "";
-    [ObservableProperty] private string keywords = "日常水楼 闲聊楼", postUrl = "";
+    [ObservableProperty] private string postUrl = "";
     private ForumChoice? CurrentForum
     {
         get
@@ -62,8 +64,8 @@ public partial class ShellViewModel
     {
         var comparer = StringComparer.OrdinalIgnoreCase;
         var followed = Forums.Select(f => f.Name).ToHashSet(comparer);
-        var saved = savedForums.ToHashSet(comparer);
-        ForumChoices = savedForums.Union(Forums.Select(f => f.Name), comparer)
+        var saved = SavedForums.ToHashSet(comparer);
+        ForumChoices = SavedForums.Union(Forums.Select(f => f.Name), comparer)
             .Select(name => new ForumChoice(name, saved.Contains(name), followed.Contains(name))).ToArray();
     }
 
@@ -96,18 +98,44 @@ public partial class ShellViewModel
 
     private async Task LoadTargetsAsync(CancellationToken token)
     {
-        var targets = await store.ReadAsync("targets", new Targets([], Keywords, []), token);
-        savedForums.AddRange(targets.Forums.Distinct(StringComparer.OrdinalIgnoreCase));
-        RefreshChoices();
-        ForumName = savedForums.FirstOrDefault() ?? "";
-        Keywords = targets.Keywords;
-        foreach (var p in targets.Posts.Where(x => Operations.CanonicalPost(x.Url) == x.Url)) Posts.Add(new PostRow(p));
-        CurrentPost = Posts.FirstOrDefault();
-        await SaveTargetsAsync(token);
+        targets = await store.LoadTargetsAsync(token);
     }
 
-    private Task SaveTargetsAsync(CancellationToken token) =>
-        store.WriteAsync("targets", new Targets([..savedForums], Keywords, Posts.Select(r => r.Snapshot()).ToList()), token);
+    private void SwitchTargets()
+    {
+        CurrentPost = null;
+        PostUrl = "";
+        ForumName = "";
+        groups.Clear();
+        if (LoggedIn && targets.Accounts.TryGetValue(owner, out var account))
+        {
+            foreach (var (name, entries) in account)
+                groups[name] = new(entries.Where(p => Operations.CanonicalPost(p.Url) == p.Url)
+                    .DistinctBy(p => p.Url).Select(p => new PostRow(p with { Forum = name })));
+        }
+        RefreshChoices();
+        ForumName = SavedForums.FirstOrDefault() ?? "";
+        ShowPosts();
+    }
+
+    partial void OnForumNameChanged(string value) => ShowPosts();
+
+    private void ShowPosts()
+    {
+        CurrentPost = null;
+        Posts = groups.TryGetValue(ForumName.Trim(), out var list) ? list : [];
+        CurrentPost = Posts.FirstOrDefault();
+        SetPostResults();
+    }
+
+    private Task SaveTargetsAsync(CancellationToken token)
+    {
+        if (!LoggedIn || owner.Length == 0) throw new SiteException(Problem.Login, "请先登录并检测账号。");
+        var account = groups.ToDictionary(pair => pair.Key,
+            pair => pair.Value.Select(p => p.Snapshot()).ToList());
+        targets = new(new(targets.Accounts) { [owner] = account });
+        return store.WriteAsync("targets", targets, token);
+    }
 
     private void SetPostResults()
     {
@@ -120,52 +148,53 @@ public partial class ShellViewModel
     }
     [RelayCommand] private Task AddForum() => Guard(async t =>
     {
+        if (!LoggedIn) { Inform("请先登录并检测账号。"); return; }
         var name = CurrentForum?.Name ?? ForumName.Trim();
         if (name.Length is 0 or > 64) { Inform("请输入有效的贴吧名称。"); return; }
-        if (!CanRemoveForum) savedForums.Add(name);
+        groups.TryAdd(name, []);
         ForumName = name;
         RefreshChoices();
+        ShowPosts();
         await SaveTargetsAsync(t);
-        Inform("目标贴吧已保存。");
+        Inform("已为当前账号保存目标贴吧。");
     });
 
     [RelayCommand] private Task RemoveForum() => Guard(async t =>
     {
         if (CurrentForum is not { Saved: true } current) return;
-        savedForums.Remove(current.Name);
-        ForumName = savedForums.FirstOrDefault() ?? "";
+        if (Posts.Count > 0) { Inform("请先移除该吧绑定的帖子，以免丢失草稿。"); return; }
+        groups.Remove(current.Name);
+        ForumName = SavedForums.FirstOrDefault() ?? "";
         RefreshChoices();
         await SaveTargetsAsync(t);
-        Inform("已移除目标贴吧，保留已添加的帖子。");
+        Inform("已移除本机保存的目标贴吧。");
     });
 
-    [RelayCommand] private Task FindPosts() => Exclusive(async t =>
+    [RelayCommand] private Task AddPost() => Exclusive(async t =>
     {
+        if (!LoggedIn) { Inform("请先登录并检测账号。"); return; }
         var name = CurrentForum?.Name ?? ForumName.Trim();
-        var terms = Keywords;
-        if (name.Length is 0 or > 64 || string.IsNullOrWhiteSpace(terms))
-        { Inform("请选择或输入目标贴吧，并输入标题关键词。"); return; }
-        ShowWeb = true;
-        var found = await Operations.ReadAsync(ct => site.SearchAsync(name, terms, ct), t);
-        foreach (var post in found)
-            if (Posts.All(x => x.Url != post.Url)) Posts.Add(new(post));
-        CurrentPost = Posts.FirstOrDefault(x => found.Any(f => f.Url == x.Url)) ?? CurrentPost;
-        SetPostResults();
-        await SaveTargetsAsync(t);
-        Inform($"该吧当前页匹配 {found.Count} 个主题，已按链接去重。");
-    });
-
-    [RelayCommand] private Task AddPost() => Guard(async t =>
-    {
+        if (name.Length is 0 or > 64) { Inform("请先选择或输入目标贴吧。"); return; }
         var url = Operations.CanonicalPost(PostUrl);
         if (url == null) { Inform("请输入 https://tieba.baidu.com/p/数字 格式的官方帖子链接。"); return; }
-        var row = Posts.FirstOrDefault(p => p.Url == url);
-        if (row == null) { row = new(new("指定帖子", url)); Posts.Insert(0, row); }
+        var account = owner;
+        ShowWeb = true;
+        Inform("正在核对帖子链接、标题和所属贴吧…");
+        var post = await Operations.ReadAsync(ct => site.ReadPostAsync(account, name, url, ct), t);
+        if (account != owner || !LoggedIn || !name.Equals(ForumName.Trim(), StringComparison.OrdinalIgnoreCase)
+            || Operations.CanonicalPost(PostUrl) != url)
+        { Inform("账号或目标已变化，未绑定帖子。"); return; }
+        if (!groups.TryGetValue(name, out var rows)) groups.Add(name, rows = []);
+        var row = rows.FirstOrDefault(p => p.Url == url);
+        if (row == null) { row = new(post); rows.Insert(0, row); }
+        else row.Title = post.Title;
+        RefreshChoices();
+        ForumName = name;
+        ShowPosts();
         CurrentPost = row;
-        PostUrl = "";
-        SetPostResults();
         await SaveTargetsAsync(t);
-        Inform("目标帖子已保存，建议先打开网页检查社区规则。");
+        PostUrl = "";
+        Inform("已核对并绑定到当前账号和贴吧。");
     });
 
     [RelayCommand] private Task OpenPost() => Exclusive(async t =>
@@ -197,20 +226,23 @@ public partial class ShellViewModel
     [RelayCommand] private Task SaveDraft() => Guard(async t =>
     {
         await SaveTargetsAsync(t);
-        Inform("关键词与草稿已保存至本机。");
+        Inform("当前账号的草稿已保存至本机。");
     });
 
     [RelayCommand] private Task Preview() => Exclusive(async t =>
     {
-        if (CurrentPost == null || string.IsNullOrWhiteSpace(CurrentPost.Draft))
+        if (!LoggedIn || CurrentPost == null || !Posts.Contains(CurrentPost) || string.IsNullOrWhiteSpace(CurrentPost.Draft))
         { Inform("请选择帖子并编写回复草稿。"); return; }
+        var account = owner;
         var post = CurrentPost.Snapshot() with { Draft = CurrentPost.Draft.Trim() };
         await SaveTargetsAsync(t);
-        var prior = journal.Find(owner, TaskJournal.ReplyKey(post.Url, post.Draft));
+        if (owner != account || CurrentPost?.Url != post.Url || CurrentPost.Draft.Trim() != post.Draft)
+        { Inform("账号、帖子或草稿已变化，请重新预览。"); return; }
+        var prior = journal.Find(account, TaskJournal.ReplyKey(post.Url, post.Draft));
         var checkOnly = prior?.Uncertain == true || prior?.Done == true;
         if (!preview.Confirm(Account, post, checkOnly)) { Inform("已关闭预览，未提交。"); return; }
         ShowWeb = true;
-        var result = await operations.ReplyAsync(owner, post, true, t);
+        var result = await operations.ReplyAsync(account, post, true, t);
         SetPostResults();
         Inform($"{result.State} · {result.Note}");
     });

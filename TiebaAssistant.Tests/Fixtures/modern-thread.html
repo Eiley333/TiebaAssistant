@@ -1,0 +1,26 @@
+<div class="enter-forum-wrapper"><a class="forum-info-left" href="/f?kw=旅行">旅行吧</a></div>
+<div class="center-content"><div class="image-text">
+ <div class="pc-pb-title"><span class="pb-title">周末去哪玩</span></div>
+ <div class="pc-pb-reply-box"><div class="reply-input">
+  <div class="box" onclick="expandEditor()">发表回复</div>
+ </div></div>
+</div></div>
+<div class="pb-comment-item">
+ <div class="head-line"><a class="name-info-link" href="/home/main?id=other">其他人</a></div>
+ <div class="comment-content"><div class="pb-rich-text">仅供离线测试</div></div>
+</div>
+<script>
+function expandEditor() {
+ document.querySelector('.pc-pb-reply-box').innerHTML =
+  '<div class="pc-focus-reply-box"><div class="post-editor-content"><div class="ql-editor ql-blank" contenteditable="true" style="min-height:20px"></div></div>' +
+  '<div class="actions"><div class="publish-btn button-wrapper-disabled">发布</div></div></div>';
+ const field=document.querySelector('.ql-editor'), button=document.querySelector('.publish-btn');
+ field.oninput=()=>button.classList.remove('button-wrapper-disabled');
+ button.onclick=()=>{
+   const reply=document.querySelector('.pb-comment-item').cloneNode(true);
+   reply.querySelector('.name-info-link').href='/home/main?id=fixture';
+   reply.querySelector('.pb-rich-text').innerText=field.innerText;
+   document.body.append(reply);
+ };
+}
+</script>

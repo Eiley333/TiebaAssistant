@@ -47,10 +47,10 @@ public class PageTests
     [Fact]
     public void ReplyEvidenceNeedsMatchingAuthorAndExactText()
     {
-        var post = new Post("指定帖子", "https://tieba.baidu.com/p/123", false, "测试回复");
+        var post = new Post("测试", "https://tieba.baidu.com/p/123", false, "测试回复");
         var url = new Uri(post.Url);
         var doc = TiebaService.Parse(new(url, """
-            <h1>测试</h1><div class=p_postlist><div class=l_post>
+            <h1 class=core_title_txt>测试</h1><div class=p_postlist><div class=l_post>
             <div class=d_author><span class=p_author_name>他人</span></div>
             <div class=d_post_content>测试回复</div></div></div>
             """));
@@ -97,10 +97,16 @@ public class PageTests
     }
 
     [Fact]
-    public void TitleFilterHonorsOriginAndNormalizesLinks()
+    public void ModernThreadRequiresCorrectForumTitleAndUrl()
     {
-        var posts = TiebaService.Candidates(TiebaService.Parse(new(Travel, Html("forum"))), "水楼，闲聊");
-        Assert.Equal(["https://tieba.baidu.com/p/123", "https://tieba.baidu.com/p/456"], posts.Select(p => p.Url));
+        var post = new Post("闲聊", "https://tieba.baidu.com/p/123", Draft:"离线", Forum:"旅行");
+        var url = new Uri(post.Url);
+        var doc = TiebaService.Parse(new(url, "<body data-ta-title='闲聊' data-ta-forum='旅行' data-ta-profile='fixture' data-ta-editor='collapsed'><h1>无关页面标题</h1>"));
+        var account = TiebaService.Identify(url, doc);
+        Assert.False(TiebaService.ReplyState(url, doc, account, post).Completed);
+        Assert.Throws<SiteException>(() => TiebaService.ReplyState(url, doc, account, post with { Forum = "音乐" }));
+        Assert.Throws<SiteException>(() => TiebaService.ReplyState(url, doc, account, post with { Title = "旧标题" }));
+        Assert.Throws<SiteException>(() => TiebaService.ReplyState(url, doc, account, post with { Url = post.Url+"1" }));
     }
 
     [Theory]
@@ -119,6 +125,6 @@ public class PageTests
         public Task<bool> ExpandFollowedAsync(CancellationToken token) => Task.FromResult(false);
         public Task ClearAsync(CancellationToken token) => throw new NotSupportedException();
         public Task<bool> ClickSignAsync(string display, string forum, string? profile, CancellationToken token) => throw new NotSupportedException();
-        public Task<bool> ClickReplyAsync(string display, Post post, CancellationToken token) => throw new NotSupportedException();
+        public Task<bool> ClickReplyAsync(string display, Post post, CancellationToken token, string? profile = null) => throw new NotSupportedException();
     }
 }

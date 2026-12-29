@@ -46,9 +46,8 @@ public partial class ShellViewModel
     partial void OwnerChanged()
     {
         triedFollowed = false;
-        if (CurrentForum is { Saved: false }) ForumName = "";
+        SwitchTargets();
         ShowCache();
-        SetPostResults();
         TryLoadFollowed();
     }
 

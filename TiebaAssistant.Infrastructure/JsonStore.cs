@@ -17,8 +17,32 @@ public sealed class JsonStore(string directory) : IStore
     public string Profile => Path.Combine(directory, "browser-profile");
     public string Logs => Path.Combine(directory, "logs");
 
-    private string PathFor(string file) => file is "config" or "history" or "forums" or "targets"
+    private string PathFor(string file) => file is "config" or "history" or "forums" or "targets" or "targets.legacy"
         ? Path.Combine(directory, file + ".json") : throw new ArgumentOutOfRangeException(nameof(file));
+
+    public async Task<Targets> LoadTargetsAsync(CancellationToken token)
+    {
+        var data = await ReadAsync<JsonElement?>("targets", null, token);
+        if (data is null)
+        {
+            var initial = new Targets(new());
+            await WriteAsync("targets", initial, token);
+            return initial;
+        }
+        if (data.Value.TryGetProperty("Accounts", out _))
+            return await Task.Run(() => data.Value.Deserialize<Targets>(Options) is { Accounts: not null } library
+                ? library : throw new JsonException(), token);
+        // 旧数据没有账号或贴吧归属，不能把草稿分给第一个登录的账号。
+        if (!data.Value.TryGetProperty("Posts", out _) || !data.Value.TryGetProperty("Forums", out _))
+            throw new JsonException();
+        var backup = await ReadAsync<JsonElement?>("targets.legacy", null, token);
+        if (backup is null) await WriteAsync("targets.legacy", data.Value, token);
+        else if (!JsonElement.DeepEquals(backup.Value, data.Value))
+            throw new IOException("旧目标备份已存在且内容不同，保留两份原文件。");
+        var empty = new Targets(new());
+        await WriteAsync("targets", empty, token);
+        return empty;
+    }
 
     public Task<T> ReadAsync<T>(string file, T fallback, CancellationToken token) => Task.Run(async () =>
     {

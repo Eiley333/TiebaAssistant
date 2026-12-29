@@ -99,9 +99,10 @@ public sealed partial class BrowserService(JsonStore store) : IBrowser
             token.ThrowIfCancellationRequested();
             core.Navigate(location.AbsoluteUri);
             // 等待目标页主文档与当前账号的关键区域，避免被无关资源拖到超时。
-            if (location == TiebaService.Home || location.AbsolutePath == "/f")
+            var thread = Operations.CanonicalPost(location.AbsoluteUri) != null;
+            if (location == TiebaService.Home || location.AbsolutePath == "/f" || thread)
             {
-                for (var attempt = 0; attempt < 10 && !completed.Task.IsCompleted; attempt++)
+                for (var attempt = 0; attempt < (thread ? 40 : 10) && !completed.Task.IsCompleted; attempt++)
                 {
                     await Task.WhenAny(completed.Task, Task.Delay(500, token));
                     token.ThrowIfCancellationRequested();
@@ -113,7 +114,10 @@ public sealed partial class BrowserService(JsonStore store) : IBrowser
                       document.readyState!=='loading' &&
                       !!document.querySelector('.top-nav-bar .user-or-login img.user-avatar') &&
                       !!document.querySelector('.left-nav-wrapper .main a.menu-item[href*="/home/main"]') &&
-                      (location.pathname==='/' ? !!document.querySelector('.left-nav-wrapper .list-item a.forum-card-wrapper') :
+                      (location.pathname.startsWith('/p/') ?
+                        !!document.querySelector('.center-content .image-text .pc-pb-title .pb-title') &&
+                        !!document.querySelector('.enter-forum-wrapper a.forum-info-left') :
+                       location.pathname==='/' ? !!document.querySelector('.left-nav-wrapper .list-item a.forum-card-wrapper') :
                         location.pathname==='/f' &&
                         !!document.querySelector('.head-container .forum-desc .forum-name') &&
                         !!document.querySelector('.head-container .forum-operate .follow-sign') &&
@@ -196,11 +200,11 @@ public sealed partial class BrowserService(JsonStore store) : IBrowser
       if ([...document.querySelectorAll('a,button')].some(e=>visible(e) && e.innerText.trim()==='登录' && e.getBoundingClientRect().top < 180))
           out.body.setAttribute('data-ta-login','1');
       let budget=24000;
-      if (/^\/p\/\d+$/.test(location.pathname)) {
+      if (/^\/p\/\d+\/?$/.test(location.pathname)) {
         const editors=[...document.querySelectorAll('#ueditor_replace[contenteditable=true],.poster_body [contenteditable=true]')].filter(visible);
         const buttons=[...document.querySelectorAll('.poster_body .poster_submit,#tb_rich_poster_container .poster_submit')].filter(e=>visible(e) && ['发表','发表回复'].includes(e.innerText.trim()));
         if(editors.length===1 && !editors[0].innerText.trim() && buttons.length===1) out.body.setAttribute('data-ta-editor','1');
-        if([...document.querySelectorAll('.poster_body,.core_title,.error,.p_postlist .notice,.thread-notice,.pb_content .tip')].some(e=>visible(e) && /帖子已关闭|禁止回复|禁言|无权|没有权限|已被删除|验证码|无法回复/.test(e.innerText)))
+        if([...document.querySelectorAll('.poster_body,.pc-pb-reply-box,.error,.p_postlist .notice,.thread-notice,.pb_content .tip')].some(e=>visible(e) && /帖子已关闭|禁止回复|禁言|无权|没有权限|已被删除|验证码|无法回复/.test(e.innerText)))
           out.body.setAttribute('data-ta-blocked','1');
       }
       function copy(e, p){
@@ -262,6 +266,30 @@ public sealed partial class BrowserService(JsonStore store) : IBrowser
         const id=me.length===1 && new URL(me[0].href).searchParams.get('id');
         if(id && id.length<=180){
           out.body.setAttribute('data-ta-profile',id);
+          if (/^\/p\/\d+\/?$/.test(location.pathname)) {
+            const shown=s=>[...document.querySelectorAll(s)].filter(visible);
+            const titles=shown('.center-content .image-text .pc-pb-title .pb-title');
+            const forums=shown('.enter-forum-wrapper a.forum-info-left');
+            if(titles.length===1 && forums.length===1 && forums[0].origin===location.origin && forums[0].pathname==='/f'){
+              const kw=new URL(forums[0].href).searchParams.get('kw');
+              if(kw)out.body.setAttribute('data-ta-forum',kw);
+              out.body.setAttribute('data-ta-title',titles[0].innerText.trim());
+              const root='.center-content .image-text .pc-pb-reply-box';
+              if(shown(root).length===1 && shown(root+' .reply-input .box').length===1)
+                out.body.setAttribute('data-ta-editor','collapsed');
+              for(const item of shown('.pb-comment-item')){
+                const author=item.querySelector(':scope > .head-line a.name-info-link');
+                const body=item.querySelector(':scope > .comment-content > .pb-rich-text');
+                if(!author || !visible(author) || author.origin!==location.origin || author.pathname!=='/home/main' ||
+                   new URL(author.href).searchParams.get('id')!==id || !body || !visible(body))continue;
+                const own=out.createElement('p');
+                own.className='ta-own-reply';
+                own.textContent=body.innerText.trim();
+                out.body.append(own);
+              }
+              return out.documentElement.outerHTML;
+            }
+          }
           const sections=[...nav.querySelectorAll('.list-container-wrapper-nav')].filter(s=>
             visible(s) && s.querySelector('.list-title')?.innerText.trim()==='我关注的吧');
           if(sections.length===1){
@@ -283,7 +311,7 @@ public sealed partial class BrowserService(JsonStore store) : IBrowser
           if(location.pathname==='/')return out.documentElement.outerHTML;
         }
       }
-      const roots='#userbar,.u_menu,.userbar,.user-info,header,.u_login,#sign_mod,.sign_mod_bright,.card_title,.card_title_fname,.forum-name,.forum_name,.forum-header,.forum_table,.follow-forums,.forum-list,.like_forum,.u-f-item,table,.pagination,.pagination-default,.pager,#thread_list,.threadlist_title,.thread-title,.threadlist_title a,.post-title,.core_title,.p_postlist,.l_posts_num,.editor-message,.toast,[role=alert],.dialog,.error_text,.sign_title,.exp-value,.user-experience,h1,h2,h3';
+      const roots='#userbar,.u_menu,.userbar,.user-info,header,.u_login,#sign_mod,.sign_mod_bright,.card_title,.card_title_fname,.forum-name,.forum_name,.forum-header,.forum_table,.follow-forums,.forum-list,.like_forum,.u-f-item,table,.pagination,.pagination-default,.pager,.post-title,.core_title,.core_title_txt,.p_postlist,.l_posts_num,.editor-message,.toast,[role=alert],.dialog,.error_text,.sign_title,.exp-value,.user-experience,h1,h2,h3';
       for(const e of document.querySelectorAll(roots))
          if(!e.parentElement?.closest(roots)) copy(e,out.body);
       for(const a of document.querySelectorAll('a[href]'))

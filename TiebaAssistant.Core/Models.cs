@@ -55,8 +55,8 @@ public sealed record Settings
 
 public sealed record Forum(string Name, int? Level = null, int? Experience = null, bool? Signed = null);
 public sealed record ForumCache(string Owner, DateOnly Date, List<Forum> Forums);
-public sealed record Post(string Title, string Url, bool Favorite = false, string Draft = "");
-public sealed record Targets(List<string> Forums, string Keywords, List<Post> Posts);
+public sealed record Post(string Title, string Url, bool Favorite = false, string Draft = "", string Forum = "");
+public sealed record Targets(Dictionary<string, Dictionary<string, List<Post>>> Accounts);
 public record Entry(string Owner, DateOnly Date, string Key, string Activity, string Target,
     JobStatus Status, string Note, DateTime At, Problem Problem = Problem.None,
     bool Uncertain = false, int? ExperienceDelta = null)

@@ -11,7 +11,7 @@ public interface IBrowser
     Task<bool> ExpandFollowedAsync(CancellationToken token);
     Task ClearAsync(CancellationToken token);
     Task<bool> ClickSignAsync(string display, string forum, string? profile, CancellationToken token);
-    Task<bool> ClickReplyAsync(string display, Post post, CancellationToken token);
+    Task<bool> ClickReplyAsync(string display, Post post, CancellationToken token, string? profile = null);
 }
 
 public interface ITiebaService
@@ -22,7 +22,7 @@ public interface ITiebaService
     Task<Observation> InspectSignAsync(string owner, string forum, CancellationToken token);
     Task<bool> SubmitSignAsync(string owner, string forum, CancellationToken token);
     Task<Observation> VerifySignAsync(string owner, string forum, CancellationToken token);
-    Task<List<Post>> SearchAsync(string forum, string keywords, CancellationToken token);
+    Task<Post> ReadPostAsync(string owner, string forum, string url, CancellationToken token);
     Task OpenAsync(string url, CancellationToken token);
     Task<Observation> InspectReplyAsync(string owner, Post post, CancellationToken token);
     Task<bool> SubmitReplyAsync(string owner, Post post, CancellationToken token);

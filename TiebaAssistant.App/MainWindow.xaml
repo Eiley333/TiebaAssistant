@@ -136,18 +136,13 @@
     <Button Content="刷新关注" DockPanel.Dock="Right" Margin="8,0,0,0" Command="{Binding RefreshFollowedCommand}"
             IsEnabled="{Binding CanBrowse}" ToolTip="登录后重新读取关注列表，不逐吧读取签到详情"/>
     <Button Content="移除目标" DockPanel.Dock="Right" Margin="8,0,0,0" Command="{Binding RemoveForumCommand}"
-            IsEnabled="{Binding CanRemoveForum}" ToolTip="仅移除本地保存的目标，不会取消关注"/>
-    <Button Content="保存目标" DockPanel.Dock="Right" Margin="8,0,0,0" Command="{Binding AddForumCommand}"/>
+            IsEnabled="{Binding CanRemoveForum}" ToolTip="仅可移除未绑定帖子的目标，不会取消关注"/>
+    <Button Content="保存目标" DockPanel.Dock="Right" Margin="8,0,0,0" Command="{Binding AddForumCommand}" IsEnabled="{Binding LoggedIn}"/>
     <local:ForumPicker/>
    </DockPanel>
    <DockPanel Margin="0,9">
-    <TextBlock Text="标题含有" Width="76"/>
-    <Button DockPanel.Dock="Right" Content="筛选吧内主题" Margin="8,0,0,0" Command="{Binding FindPostsCommand}" IsEnabled="{Binding CanBrowse}"/>
-    <TextBox Text="{Binding Keywords,UpdateSourceTrigger=PropertyChanged}" ToolTip="可输入多个关键词，用空格或逗号分隔"/>
-   </DockPanel>
-   <DockPanel>
     <TextBlock Text="帖子链接" Width="76"/>
-    <Button DockPanel.Dock="Right" Content="添加指定帖子" Margin="8,0,0,0" Command="{Binding AddPostCommand}"/>
+    <Button DockPanel.Dock="Right" Content="核对并绑定" Margin="8,0,0,0" Command="{Binding AddPostCommand}" IsEnabled="{Binding CanBrowse}"/>
     <TextBox Text="{Binding PostUrl,UpdateSourceTrigger=PropertyChanged}" ToolTip="https://tieba.baidu.com/p/数字"/>
    </DockPanel>
   </StackPanel>
@@ -158,28 +153,29 @@
    <DockPanel>
     <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
      <Button DockPanel.Dock="Right" Content="取消任务" Command="{Binding CancelCommand}" Margin="0" IsEnabled="{Binding Busy}"/>
-     <TextBlock Style="{StaticResource Heading}" Text="候选帖子"/>
+     <TextBlock Style="{StaticResource Heading}" Text="本吧固定帖子"/>
     </DockPanel>
     <WrapPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
      <Button Content="打开" Command="{Binding OpenPostCommand}" IsEnabled="{Binding CanUsePost}"/>
      <Button Content="切换收藏" Command="{Binding FavoriteCommand}" IsEnabled="{Binding HasPost}"/>
      <Button Content="移除帖子" Command="{Binding RemovePostCommand}" IsEnabled="{Binding HasPost}"/>
     </WrapPanel>
-    <Grid><DataGrid ItemsSource="{Binding Posts}" SelectedItem="{Binding CurrentPost}" RowHeight="56">
+    <Grid><DataGrid ColumnHeaderStyle="{StaticResource CenteredHeader}" ItemsSource="{Binding Posts}" SelectedItem="{Binding CurrentPost}" RowHeight="56">
      <DataGrid.Columns>
-      <DataGridTextColumn Header="收藏" Binding="{Binding Star}" SortMemberPath="Favorite" Width="38"/>
+      <DataGridTextColumn ElementStyle="{StaticResource CenteredCellText}" Header="收藏" Binding="{Binding Star}" SortMemberPath="Favorite" Width="46"/>
       <DataGridTemplateColumn Header="标题和链接" Width="*" SortMemberPath="Title">
        <DataGridTemplateColumn.CellTemplate><DataTemplate><StackPanel VerticalAlignment="Center">
-        <TextBlock Text="{Binding Title}" ToolTip="{Binding Title}"/><TextBlock Style="{StaticResource Hint}" Text="{Binding Url}" ToolTip="{Binding Url}" FontSize="11"/>
+        <TextBlock Style="{StaticResource CenteredCellText}" Text="{Binding Title}"/>
+        <TextBlock Style="{StaticResource CenteredCellText}" Foreground="{DynamicResource Muted}" Text="{Binding Url}" FontSize="11"/>
        </StackPanel></DataTemplate></DataGridTemplateColumn.CellTemplate>
       </DataGridTemplateColumn>
-      <DataGridTextColumn Header="回复状态" Binding="{Binding State}" Width="92"/>
+      <DataGridTextColumn ElementStyle="{StaticResource CenteredCellText}" Header="回复状态" Binding="{Binding State}" Width="92"/>
      </DataGrid.Columns>
     </DataGrid>
 <StackPanel VerticalAlignment="Center" IsHitTestVisible="False">
  <StackPanel.Style><Style TargetType="StackPanel"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Posts.Count}" Value="0"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></StackPanel.Style>
  <TextBlock HorizontalAlignment="Center" FontSize="30" FontFamily="Segoe MDL2 Assets" Foreground="{DynamicResource Muted}" Text="&#xE8F2;" Margin="0,20,0,12"/>
- <TextBlock HorizontalAlignment="Center" TextWrapping="Wrap" Style="{StaticResource Hint}" Text="筛选吧内主题，或添加指定帖子"/>
+ <TextBlock HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Style="{StaticResource Hint}" Text="登录后选择贴吧，粘贴链接绑定固定帖子"/>
 </StackPanel></Grid>
    </DockPanel>
   </Border>
