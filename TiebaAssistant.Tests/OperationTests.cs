@@ -1,3 +1,4 @@
+using TiebaAssistant.App;
 using TiebaAssistant.Core;
 using TiebaAssistant.Infrastructure;
 
@@ -164,6 +165,97 @@ public sealed class OperationTests : IDisposable
         Assert.False((settings with { DailyTime = "24:60" }).IsValid);
     }
 
+    private readonly TaskSchedulerService queue = new();
+
+    private ShellViewModel CreateShell()
+    {
+        var store = Store;
+        var journal = new TaskJournal(store);
+        var vm = new ShellViewModel(store, fake, journal, new Operations(fake, journal), null!, queue, null!);
+        vm.BrowserReady();
+        return vm;
+    }
+
+    [Fact]
+    public async Task PostPageLoadsOncePerAccountAndClearsPrivateChoices()
+    {
+        var vm = CreateShell();
+        vm.Page = 3;
+        Assert.Empty(fake.ListReads);
+        vm.Page = 1;
+        await vm.HomeCommand.ExecuteAsync(null);
+        vm.Page = 3;
+        await queue.WhenIdle;
+        Assert.Equal(["A"], fake.ListReads);
+        vm.ForumName = " 旅行 ";
+        Assert.Equal(["旅行", "旅行日记", "我的旅行"], vm.ForumSuggestions.Select(f => f.Name));
+        vm.ForumName = "BIL";
+        Assert.Equal("bilibili", Assert.Single(vm.ForumSuggestions).Name);
+        vm.Page = 2;
+        vm.Forums[0].Selected = true;
+        vm.Page = 3;
+        Assert.Single(fake.ListReads);
+        await vm.RefreshFollowedCommand.ExecuteAsync(null);
+        Assert.True(vm.Forums[0].Selected);
+        vm.ForumName = "旅行";
+        await vm.LogoutCommand.ExecuteAsync(null);
+        Assert.Empty(vm.ForumChoices);
+        Assert.Empty(vm.ForumName);
+        fake.Owner = "B";
+        await vm.HomeCommand.ExecuteAsync(null);
+        await queue.WhenIdle;
+        Assert.Equal(["A", "A", "B"], fake.ListReads);
+        Assert.Equal("音乐", Assert.Single(vm.ForumChoices).Name);
+        Assert.Equal(0, fake.Submitted);
+    }
+
+    [Fact]
+    public async Task UnrecognizedFollowedPageDoesNotBlockManualSearchOrRetryOnNavigation()
+    {
+        var vm = CreateShell();
+        await vm.HomeCommand.ExecuteAsync(null);
+        fake.MissingList = true;
+        vm.Page = 3;
+        await queue.WhenIdle;
+        Assert.Equal("未识别关注列表", vm.Notice);
+        vm.Page = 0;
+        vm.Page = 3;
+        Assert.Single(fake.ListReads);
+        vm.ForumName = "手动目标";
+        await vm.FindPostsCommand.ExecuteAsync(null);
+        Assert.Equal("手动目标", fake.Searched);
+        fake.MissingList = false;
+        await vm.RefreshFollowedCommand.ExecuteAsync(null);
+        Assert.NotEmpty(vm.ForumChoices);
+        Assert.Equal("手动目标", vm.ForumName);
+        Assert.Equal(0, fake.Submitted);
+    }
+
+    [Fact]
+    public async Task ManualAndFollowedTargetsCanBeSearchedWithoutSavingOrDuplicating()
+    {
+        var vm = CreateShell();
+        await vm.HomeCommand.ExecuteAsync(null);
+        vm.Page = 3;
+        await queue.WhenIdle;
+        vm.ForumName = "  自定义  ";
+        Assert.Empty(vm.ForumSuggestions);
+        await vm.FindPostsCommand.ExecuteAsync(null);
+        Assert.Equal("自定义", fake.Searched);
+        await vm.AddForumCommand.ExecuteAsync(null);
+        vm.ForumName = "BILIBILI";
+        await vm.FindPostsCommand.ExecuteAsync(null);
+        Assert.Equal("bilibili", fake.Searched);
+        await vm.AddForumCommand.ExecuteAsync(null);
+        await vm.AddForumCommand.ExecuteAsync(null);
+        Assert.True(Assert.Single(vm.ForumSuggestions).Saved);
+        await vm.RemoveForumCommand.ExecuteAsync(null);
+        Assert.Contains(vm.ForumChoices, f => f.Name == "bilibili" && f.Followed && !f.Saved);
+        var saved = await Store.ReadAsync("targets", new Targets([], "", []), default);
+        Assert.Equal(["自定义"], saved.Forums);
+        Assert.Equal(0, fake.Submitted);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(directory)) Directory.Delete(directory, true);
@@ -180,10 +272,25 @@ public sealed class OperationTests : IDisposable
         public Task<Observation> InspectReplyAsync(string owner, Post post, CancellationToken token) => Before(token);
         public Task<bool> SubmitReplyAsync(string owner, Post post, CancellationToken token) => SubmitSignAsync(owner,"",token);
         public Task<Observation> VerifyReplyAsync(string owner, Post post, CancellationToken token) => Task.FromResult(After());
-        public Task<AccountInfo> AccountAsync(bool home, CancellationToken token) => throw new NotSupportedException();
-        public Task LogoutAsync(CancellationToken token) => throw new NotSupportedException();
-        public Task<List<Forum>> FollowedAsync(string owner, CancellationToken token) => throw new NotSupportedException();
-        public Task<List<Post>> SearchAsync(string forum, string keywords, CancellationToken token) => throw new NotSupportedException();
+        public string Owner = "A";
+        public bool MissingList;
+        public readonly List<string> ListReads = [];
+        public string? Searched;
+        public Task<AccountInfo> AccountAsync(bool home, CancellationToken token) =>
+            Task.FromResult(new AccountInfo(LoginState.Authenticated, "模拟账号", Owner));
+        public Task LogoutAsync(CancellationToken token) => Task.CompletedTask;
+        public Task<List<Forum>> FollowedAsync(string owner, CancellationToken token)
+        {
+            ListReads.Add(owner);
+            if (MissingList) throw new SiteException(Problem.Layout, "未识别关注列表");
+            return Task.FromResult<List<Forum>>(owner == "A"
+                ? [new("我的旅行"), new("旅行日记"), new("旅行"), new("bilibili")] : [new("音乐")]);
+        }
+        public Task<List<Post>> SearchAsync(string forum, string keywords, CancellationToken token)
+        {
+            Searched = forum;
+            return Task.FromResult<List<Post>>([]);
+        }
         public Task OpenAsync(string url, CancellationToken token) => throw new NotSupportedException();
     }
 }

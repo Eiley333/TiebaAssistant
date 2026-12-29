@@ -43,7 +43,14 @@ public partial class ShellViewModel
     public static DateOnly Today => DateOnly.FromDateTime(DateTime.Now);
     partial void OnFilterChanged(int value) => VisibleForums.Refresh();
     partial void OnSearchChanged(string value) => VisibleForums.Refresh();
-    partial void OwnerChanged() { ShowCache(); SetPostResults(); }
+    partial void OwnerChanged()
+    {
+        triedFollowed = false;
+        if (CurrentForum is { Saved: false }) ForumName = "";
+        ShowCache();
+        SetPostResults();
+        TryLoadFollowed();
+    }
 
     private async Task LoadForumsAsync(CancellationToken token)
     {
@@ -76,7 +83,7 @@ public partial class ShellViewModel
     }
     partial void TaskChanged(Entry entry);
 
-    private void ShowCache()
+    private void ShowCache(HashSet<string>? selected = null)
     {
         Forums.Clear();
         if (owner == cache.Owner && LoggedIn)
@@ -84,10 +91,12 @@ public partial class ShellViewModel
             foreach (var f in cache.Forums)
             {
                 var row = new ForumRow(cache.Date == Today ? f : f with { Signed = null });
+                row.Selected = selected?.Contains(f.Name) == true;
                 RefreshRow(row);
                 Forums.Add(row);
             }
         }
+        RefreshChoices();
         UpdateCounts();
     }
 
@@ -118,9 +127,13 @@ public partial class ShellViewModel
     private async Task SyncAsync(CancellationToken token)
     {
         if (!LoggedIn) throw new SiteException(Problem.Login, "请先在账号管理中登录并检测网页。");
+        triedFollowed = true;
         Inform("正在读取关注列表…");
         ShowWeb = true;
-        var rows = await Operations.ReadAsync(t => site.FollowedAsync(owner, t), token);
+        var accountKey = owner;
+        var rows = await Operations.ReadAsync(t => site.FollowedAsync(accountKey, t), token);
+        if (!LoggedIn || accountKey != owner)
+            throw new SiteException(Problem.Layout, "账号已变化，请重新同步关注列表。");
         if (cache.Owner == owner && cache.Date == Today)
         {
             var saved = cache.Forums.ToDictionary(f => f.Name, StringComparer.OrdinalIgnoreCase);
@@ -128,10 +141,12 @@ public partial class ShellViewModel
                 ? f with { Experience = f.Experience ?? old.Experience, Signed = f.Signed ?? old.Signed }
                 : f).ToList();
         }
-        var updated = new ForumCache(owner, Today, rows);
+        var updated = new ForumCache(accountKey, Today, rows);
         await store.WriteAsync("forums", updated, token);
         cache = updated;
-        ShowCache();
+        if (!LoggedIn || accountKey != owner)
+            throw new SiteException(Problem.Layout, "账号已变化，请重新同步关注列表。");
+        ShowCache(Forums.Where(f => f.Selected).Select(f => f.Name).ToHashSet(StringComparer.OrdinalIgnoreCase));
         Inform($"已同步 {rows.Count} 个贴吧。");
     }
 

@@ -25,7 +25,11 @@ public partial class ShellViewModel
         AccountHelp = "打开首页并点击网页中的“登录”，扫码或正常登录后检测当前页面。需要时可手动进入关注列表。";
     }
     public void BrowserFailed() => Inform(AccountHelp = "网页组件初始化失败，请安装或修复 WebView2 常青版运行时并重启。");
-    partial void OnBusyChanged(bool value) => CanBrowse = ready && !value;
+    partial void OnBusyChanged(bool value)
+    {
+        CanBrowse = ready && !value;
+        if (!value) TryLoadFollowed();
+    }
 
     private async Task Exclusive(Func<CancellationToken, Task> work)
     {

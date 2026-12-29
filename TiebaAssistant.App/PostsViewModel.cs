@@ -22,12 +22,73 @@ public interface IPreview
     bool Confirm(string account, Post post, bool checkOnly);
 }
 
+public sealed record ForumChoice(string Name, bool Saved, bool Followed)
+{
+    public string Source => Saved ? Followed ? "已保存 · 已关注" : "已保存" : "已关注";
+}
+
 public partial class ShellViewModel
 {
-    public ObservableCollection<string> TargetForums { get; } = [];
+    private readonly List<string> savedForums = [];
+    private bool triedFollowed;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ForumSuggestions), nameof(CanRemoveForum))]
+    private IReadOnlyList<ForumChoice> forumChoices = [];
     public ObservableCollection<PostRow> Posts { get; } = [];
-    [ObservableProperty] private string forumName = "", keywords = "日常水楼 闲聊楼", postUrl = "";
-    [ObservableProperty] private string? targetForum;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ForumSuggestions), nameof(CanRemoveForum))]
+    private string forumName = "";
+    [ObservableProperty] private string keywords = "日常水楼 闲聊楼", postUrl = "";
+    private ForumChoice? CurrentForum
+    {
+        get
+        {
+            var name = ForumName.Trim();
+            return ForumChoices.FirstOrDefault(f => f.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        }
+    }
+    public bool CanRemoveForum => CurrentForum?.Saved == true;
+    public IReadOnlyList<ForumChoice> ForumSuggestions
+    {
+        get
+        {
+            var query = ForumName.Trim();
+            if (query.Length == 0) return ForumChoices;
+            return ForumChoices.Where(f => f.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(f => f.Name.Equals(query, StringComparison.OrdinalIgnoreCase))
+                .ThenByDescending(f => f.Name.StartsWith(query, StringComparison.OrdinalIgnoreCase)).ToArray();
+        }
+    }
+
+    private void RefreshChoices()
+    {
+        var comparer = StringComparer.OrdinalIgnoreCase;
+        var followed = Forums.Select(f => f.Name).ToHashSet(comparer);
+        var saved = savedForums.ToHashSet(comparer);
+        ForumChoices = savedForums.Union(Forums.Select(f => f.Name), comparer)
+            .Select(name => new ForumChoice(name, saved.Contains(name), followed.Contains(name))).ToArray();
+    }
+
+    partial void OnPageChanged(int value)
+    {
+        if (value == 3) TryLoadFollowed();
+    }
+
+    private void TryLoadFollowed()
+    {
+        if (Page != 3 || !LoggedIn || !CanBrowse || triedFollowed || needsReview || CanResume ||
+            Token.IsCancellationRequested) return;
+        // 登录检测可能还在队列中收尾，使用独立任务名排在它之后。
+        var accountKey = owner;
+        _ = Guard(t => scheduler.EnqueueAsync("postForums", _ =>
+            Page == 3 && LoggedIn && owner == accountKey && !needsReview && !CanResume
+                ? ExecuteJob(SyncAsync) : Task.CompletedTask, t));
+    }
+
+    [RelayCommand] private Task RefreshFollowed()
+    {
+        if (LoggedIn) return Exclusive(SyncAsync);
+        Inform("请在账号管理中登录并检测当前页面，或直接输入目标贴吧。");
+        return Task.CompletedTask;
+    }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasPost), nameof(CanUsePost))]
     private PostRow? currentPost;
     public bool HasPost => CurrentPost != null;
@@ -36,8 +97,9 @@ public partial class ShellViewModel
     private async Task LoadTargetsAsync(CancellationToken token)
     {
         var targets = await store.ReadAsync("targets", new Targets([], Keywords, []), token);
-        foreach (var f in targets.Forums) TargetForums.Add(f);
-        TargetForum = TargetForums.FirstOrDefault();
+        savedForums.AddRange(targets.Forums.Distinct(StringComparer.OrdinalIgnoreCase));
+        RefreshChoices();
+        ForumName = savedForums.FirstOrDefault() ?? "";
         Keywords = targets.Keywords;
         foreach (var p in targets.Posts.Where(x => Operations.CanonicalPost(x.Url) == x.Url)) Posts.Add(new PostRow(p));
         CurrentPost = Posts.FirstOrDefault();
@@ -45,7 +107,7 @@ public partial class ShellViewModel
     }
 
     private Task SaveTargetsAsync(CancellationToken token) =>
-        store.WriteAsync("targets", new Targets([..TargetForums], Keywords, Posts.Select(r => r.Snapshot()).ToList()), token);
+        store.WriteAsync("targets", new Targets([..savedForums], Keywords, Posts.Select(r => r.Snapshot()).ToList()), token);
 
     private void SetPostResults()
     {
@@ -58,30 +120,33 @@ public partial class ShellViewModel
     }
     [RelayCommand] private Task AddForum() => Guard(async t =>
     {
-        var name = ForumName.Trim();
+        var name = CurrentForum?.Name ?? ForumName.Trim();
         if (name.Length is 0 or > 64) { Inform("请输入有效的贴吧名称。"); return; }
-        TargetForum = TargetForums.FirstOrDefault(x => string.Equals(x, name, StringComparison.OrdinalIgnoreCase));
-        if (TargetForum == null) { TargetForums.Add(name); TargetForum = name; }
-        ForumName = "";
+        if (!CanRemoveForum) savedForums.Add(name);
+        ForumName = name;
+        RefreshChoices();
         await SaveTargetsAsync(t);
         Inform("目标贴吧已保存。");
     });
 
     [RelayCommand] private Task RemoveForum() => Guard(async t =>
     {
-        if (TargetForum == null) { Inform("请先选择目标贴吧。"); return; }
-        TargetForums.Remove(TargetForum);
-        TargetForum = TargetForums.FirstOrDefault();
+        if (CurrentForum is not { Saved: true } current) return;
+        savedForums.Remove(current.Name);
+        ForumName = savedForums.FirstOrDefault() ?? "";
+        RefreshChoices();
         await SaveTargetsAsync(t);
         Inform("已移除目标贴吧，保留已添加的帖子。");
     });
 
     [RelayCommand] private Task FindPosts() => Exclusive(async t =>
     {
-        if (TargetForum == null || string.IsNullOrWhiteSpace(Keywords))
-        { Inform("请选择目标贴吧并输入标题关键词。"); return; }
+        var name = CurrentForum?.Name ?? ForumName.Trim();
+        var terms = Keywords;
+        if (name.Length is 0 or > 64 || string.IsNullOrWhiteSpace(terms))
+        { Inform("请选择或输入目标贴吧，并输入标题关键词。"); return; }
         ShowWeb = true;
-        var found = await Operations.ReadAsync(ct => site.SearchAsync(TargetForum, Keywords, ct), t);
+        var found = await Operations.ReadAsync(ct => site.SearchAsync(name, terms, ct), t);
         foreach (var post in found)
             if (Posts.All(x => x.Url != post.Url)) Posts.Add(new(post));
         CurrentPost = Posts.FirstOrDefault(x => found.Any(f => f.Url == x.Url)) ?? CurrentPost;
