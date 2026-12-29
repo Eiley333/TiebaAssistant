@@ -12,6 +12,22 @@ public sealed class OperationTests : IDisposable
     private static readonly Post Sample = new("指定帖子", "https://tieba.baidu.com/p/123", false, "这是离线测试内容。");
 
     [Fact]
+    public async Task DetailsAreReportedBeforeAndAfterSign()
+    {
+        var operations = new Operations(fake, new TaskJournal(Store));
+        fake.Before = _ => Task.FromResult(new Observation(false, 40, 6));
+        fake.After = () => new(true, 42, 6);
+        var observations = new List<Observation>();
+        await operations.SignAsync("A", [new("旅行")], Today, null, default, (name, current, token) =>
+        {
+            Assert.Equal("旅行", name);
+            observations.Add(current);
+            return Task.CompletedTask;
+        });
+        Assert.Equal([new Observation(false, 40, 6), new Observation(true, 42, 6)], observations);
+    }
+
+    [Fact]
     public async Task SuccessAndAlreadySignedAreNotRepeatedAfterRestart()
     {
         var history = new TaskJournal(Store);

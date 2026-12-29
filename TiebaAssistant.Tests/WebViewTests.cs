@@ -92,6 +92,20 @@ public sealed class WebViewTests
                 var followed = await site.FollowedAsync(modern.Owner, token);
                 Assert.Equal(["甲", "乙", "丙"], followed.Select(f => f.Name));
                 Assert.All(followed, f => Assert.Null(f.Signed));
+                Assert.Equal(5, followed[0].Level);
+                fixtures["/f"] = PageTests.Html("modern-forum");
+                var before = await site.InspectSignAsync(modern.Owner, "旅行", token);
+                Assert.Equal(new Observation(false, 40, 6), before);
+                Assert.False(await browser.ClickSignAsync(modern.Display, "旅行", "other", token));
+                Assert.False(await browser.ClickSignAsync(modern.Display, "其他", "fixture", token));
+                Assert.True(await site.SubmitSignAsync(modern.Owner, "旅行", token));
+                var justClicked = await browser.ReadAsync(token);
+                Assert.Equal(new Observation(true, 40, 6),
+                    TiebaService.SignState(justClicked.Location, TiebaService.Parse(justClicked), "旅行"));
+                // 模拟官网连签文案先变化、重新进入吧页才显示新的经验。
+                fixtures["/f"] = fixtures["/f"].Replace(">签到<", ">连签1天<").Replace("40/200", "42/200");
+                Assert.Equal(new Observation(true, 42, 6), await site.VerifySignAsync(modern.Owner, "旅行", token));
+                Assert.False(await site.SubmitSignAsync(modern.Owner, "旅行", token));
                 await browser.NavigateAsync(new(TiebaService.Home, "/verify"), token);
                 Assert.Equal(LoginState.Challenge, (await site.AccountAsync(false, token)).State);
                 await view.CoreWebView2.ExecuteScriptAsync("localStorage.setItem('fixture','ok')");

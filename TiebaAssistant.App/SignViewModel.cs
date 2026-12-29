@@ -10,10 +10,13 @@ namespace TiebaAssistant.App;
 
 public partial class ForumRow(Forum model) : ObservableObject
 {
-    public Forum Model { get; } = model;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(Level), nameof(Experience))]
+    private Forum modelValue = model;
+    public Forum Model => ModelValue;
     public string Name => Model.Name;
     public int? Level => Model.Level;
     public int? Experience => Model.Experience;
+    public void Update(Forum data) => ModelValue = data;
     [ObservableProperty] private bool selected;
     [ObservableProperty] private string state = "未知";
     [ObservableProperty] private string detail = "";
@@ -22,6 +25,7 @@ public partial class ForumRow(Forum model) : ObservableObject
 
 public partial class ShellViewModel
 {
+    private bool readingDetails;
     private ForumCache cache = new("", default, []);
     private CancellationTokenSource? active;
     public ObservableCollection<ForumRow> Forums { get; } = [];
@@ -90,9 +94,12 @@ public partial class ShellViewModel
     private void RefreshRow(ForumRow row)
     {
         var item = journal.Find(owner, TaskJournal.SignKey(row.Name, Today));
+        bool unresolved = item?.Uncertain == true || item?.Status == JobStatus.UnknownResult;
         row.State = item?.Done == true || row.Model.Signed == true ? "已签到" :
-            item?.State ?? (row.Model.Signed == false ? "未签到" : "未知");
-        row.Detail = item?.Note ?? "";
+            unresolved ? "结果未知" : row.Model.Signed == false ? "未签到" : "未知";
+        row.Detail = item == null || (item.Status == JobStatus.ManualInterventionRequired &&
+            !unresolved && row.Model.Signed != null && item.Problem is Problem.Layout or Problem.MissingElement)
+            ? "" : $"{item.State} · {item.Note}";
     }
 
     private void UpdateCounts()
@@ -101,7 +108,7 @@ public partial class ShellViewModel
         Count = Forums.Count == 0 ? "—" : Forums.Count.ToString();
         Completed = Forums.Count == 0 ? "—" : done.ToString();
         Remaining = Forums.Count == 0 ? "—" : (Forums.Count - done).ToString();
-        if (!Signing)
+        if (!Signing && !readingDetails)
         {
             ProgressLabel = Forums.Count == 0 ? "等待同步" : $"已确认 {done} / {Forums.Count}";
             Progress = Forums.Count == 0 ? 0 : done * 100.0 / Forums.Count;
@@ -114,14 +121,90 @@ public partial class ShellViewModel
         Inform("正在读取关注列表…");
         ShowWeb = true;
         var rows = await Operations.ReadAsync(t => site.FollowedAsync(owner, t), token);
+        if (cache.Owner == owner && cache.Date == Today)
+        {
+            var saved = cache.Forums.ToDictionary(f => f.Name, StringComparer.OrdinalIgnoreCase);
+            rows = rows.Select(f => saved.TryGetValue(f.Name, out var old)
+                ? f with { Experience = f.Experience ?? old.Experience, Signed = f.Signed ?? old.Signed }
+                : f).ToList();
+        }
         var updated = new ForumCache(owner, Today, rows);
         await store.WriteAsync("forums", updated, token);
         cache = updated;
         ShowCache();
-        Inform($"已读取 {rows.Count} 个贴吧。未知状态会在签到前核实。");
+        Inform($"已同步 {rows.Count} 个贴吧。");
     }
 
-    [RelayCommand] private Task Sync() => Exclusive(SyncAsync);
+    private async Task SaveDetailsAsync(string name, Observation data, CancellationToken token)
+    {
+        if (cache.Owner != owner || cache.Date != Today)
+            throw new SiteException(Problem.Layout, "账号或日期已变化，请重新同步。");
+        var row = Forums.First(r => r.Name == name);
+        var updated = row.Model with
+        {
+            Level = data.Level ?? row.Level,
+            Experience = data.Experience ?? row.Experience,
+            Signed = data.Completed
+        };
+        if (updated != row.Model)
+        {
+            var next = cache with { Forums = cache.Forums.Select(f => f.Name == name ? updated : f).ToList() };
+            await store.WriteAsync("forums", next, token);
+            cache = next;
+            row.Update(updated);
+        }
+        RefreshRow(row);
+        if (!Signing && data.Completed == true)
+        {
+            var previous = journal.Find(owner, TaskJournal.SignKey(name, Today));
+            if (previous?.Uncertain == true)
+                await journal.SaveAsync(previous with
+                {
+                    Status = JobStatus.AlreadyCompleted, Note = "刷新详情已核实今日已签到",
+                    Uncertain = false, Problem = Problem.None, At = DateTime.Now
+                }, token);
+        }
+        VisibleForums.Refresh();
+        UpdateCounts();
+    }
+
+    private async Task ReadDetailsAsync(ForumRow[] rows, CancellationToken token)
+    {
+        if (!LoggedIn || cache.Owner != owner || cache.Date != Today || Forums.Count == 0)
+        {
+            Inform("请先登录并同步今天的关注列表。");
+            return;
+        }
+        if (rows.Length == 0) { Inform("请勾选要刷新的贴吧。"); return; }
+        readingDetails = true;
+        ShowWeb = true;
+        try
+        {
+            for (int i = 0; i < rows.Length; i++)
+            {
+                var row = rows[i];
+                if (i > 0) await Task.Delay(1500, token);
+                ProgressLabel = $"读取详情 {i + 1} / {rows.Length}";
+                Progress = i * 100.0 / rows.Length;
+                Notice = $"正在读取 {row.Name} 的等级、经验和签到状态，点击取消可保留已读取的结果。";
+                var data = await Operations.ReadAsync(ct => site.InspectSignAsync(owner, row.Name, ct), token);
+                await SaveDetailsAsync(row.Name, data, token);
+                if (data.Completed == null)
+                    throw new SiteException(Problem.MissingElement, "未能确认签到状态，详情读取已停止，请检查当前网页。");
+            }
+            Inform($"已读取 {rows.Length} 个贴吧的详情。");
+        }
+        finally { readingDetails = false; UpdateCounts(); }
+    }
+
+    [RelayCommand] private Task Sync() => Exclusive(async token =>
+    {
+        await SyncAsync(token);
+        var missing = Forums.Where(r => r.Experience == null || r.Model.Signed == null).ToArray();
+        if (missing.Length > 0) await ReadDetailsAsync(missing, token);
+    });
+    [RelayCommand] private Task RefreshDetails() => Exclusive(token =>
+        ReadDetailsAsync(Forums.Where(r => r.Selected).ToArray(), token));
     [RelayCommand] private Task SignAll() => Exclusive(t => RunSignsAsync(false, t));
     [RelayCommand] private Task SignSelected() => Exclusive(t => RunSignsAsync(true, t));
     [RelayCommand] private void SelectVisible()
@@ -151,13 +234,13 @@ public partial class ShellViewModel
         Signing = true;
         var report = new Progress<(int Done, int Total)>(x =>
         {
-            if (!Signing) return;
+            if (!Signing && !readingDetails) return;
             Progress = 100.0 * x.Done / x.Total;
             ProgressLabel = $"本次已处理 {x.Done} / {x.Total}";
         });
         try
         {
-            await operations.SignAsync(batchOwner, list, batchDay, report, token);
+            await operations.SignAsync(batchOwner, list, batchDay, report, token, SaveDetailsAsync);
             var left = list.Where(f => journal.Find(batchOwner, TaskJournal.SignKey(f.Name, batchDay))?.Done != true)
                 .Select(f => f.Name).ToArray();
             if (left.Length == 0) Inform("本次签到已全部确认。");
@@ -180,7 +263,7 @@ public partial class ShellViewModel
 
     [RelayCommand(AllowConcurrentExecutions = true)] private async Task TogglePause()
     {
-        if (!Signing)
+        if (!Signing && !readingDetails)
         {
             if (remainingPlan is not { } plan || !CanBrowse) return;
             if (plan.Date != Today) { DiscardPlan(); Inform("任务已跨日，请重新同步并选择。"); return; }

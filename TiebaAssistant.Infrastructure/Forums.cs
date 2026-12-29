@@ -57,7 +57,7 @@ public sealed partial class TiebaService
             var name = HttpUtility.ParseQueryString(link.Query)["kw"]?.Trim();
             if (string.IsNullOrEmpty(name) || name.Length > 64 || name.Contains('�')) continue;
             var text = Text(row);
-            var level = Number(text, @"(?:等级\s*[:：]?\s*|Lv\.?\s*)(\d+)") ?? Number(Text(row.QuerySelector(".level,.forum_level")), @"(\d+)");
+            var level = Number(row.GetAttribute("data-level") ?? "", @"^(\d{1,2})$") ?? Number(text, @"(?:等级\s*[:：]?\s*|Lv\.?\s*)(\d+)") ?? Number(Text(row.QuerySelector(".level,.forum_level")), @"(\d+)");
             var exp = Number(text, @"经验\s*[:：]?\s*(\d+)") ?? Number(Text(row.QuerySelector(".exp,.experience")), @"(\d+)");
             bool? signed = text.Contains("已签到") ? true : text.Contains("未签到") ? false : null;
             result.TryAdd(name, new(name, level, exp, signed));
@@ -144,10 +144,26 @@ public sealed partial class TiebaService
 
     public static Observation SignState(Uri url, IDocument dom, string name)
     {
-        var label = Text(dom.QuerySelector(".card_title_fname,.forum-name,.forum_name,.forum-header h1"));
+        var modern = dom.QuerySelector(".ta-forum");
+        var label = modern != null ? modern.GetAttribute("data-name") :
+            Text(dom.QuerySelector(".card_title_fname,.forum_name,.forum-header h1") ?? dom.QuerySelector(".forum-name"));
         if (url.AbsolutePath != "/f" || !string.Equals(HttpUtility.ParseQueryString(url.Query)["kw"], name, StringComparison.OrdinalIgnoreCase)
             || !(label == name || label == name + "吧"))
             throw new SiteException(Problem.Layout, "无法核对贴吧名称，请人工检查。");
+        if (modern != null)
+        {
+            var level = Number(modern.GetAttribute("data-level") ?? "", @"^(\d{1,2})$");
+            var current = Number(modern.GetAttribute("data-progress") ?? "",
+                @"^经验\s*[:：]?\s*(\d+)\s*/\s*\d+\s*$");
+            bool? signed = modern.GetAttribute("data-sign") switch
+            {
+                "已签到" or "已签" or "今日已签到" or "今日已签" => true,
+                string value when Regex.IsMatch(value, @"^连签\s*[1-9][0-9]{0,5}\s*天$") => true,
+                "签到" => false,
+                _ => null
+            };
+            return new(signed, current, level);
+        }
         var area = dom.QuerySelector("#sign_mod");
         if (area == null) throw new SiteException(Problem.MissingElement, "签到区域待适配。");
         var already = area.QuerySelectorAll("a,button,span,div").Any(e => Text(e) is "已签" or "已签到" or "今日已签到" or "今日已签");
@@ -167,7 +183,7 @@ public sealed partial class TiebaService
     {
         var (uri, dom, account) = await CurrentAsync(owner, token);
         if (SignState(uri, dom, forum).Completed != false) return false;
-        return await browser.ClickSignAsync(account.Display, forum, token);
+        return await browser.ClickSignAsync(account.Display, forum, dom.Body?.GetAttribute("data-ta-profile"), token);
     }
 
     public async Task<Observation> VerifySignAsync(string owner, string forum, CancellationToken token)
@@ -177,7 +193,11 @@ public sealed partial class TiebaService
             await Task.Delay(1200, token);
             var (uri, dom, _) = await CurrentAsync(owner, token);
             var result = SignState(uri, dom, forum);
-            if (result.Completed == true) return result;
+            if (result.Completed != true) continue;
+            // 新版连签文案先更新，经验条可能仍为提交前的值。重新读取目标页核实。
+            if (dom.QuerySelector(".ta-forum")?.GetAttribute("data-sign")?.StartsWith("连签") == true)
+                return await InspectSignAsync(owner, forum, token);
+            return result;
         }
         return new(null);
     }

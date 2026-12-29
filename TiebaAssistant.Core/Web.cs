@@ -10,7 +10,7 @@ public interface IBrowser
     Task<Document> ReadAsync(CancellationToken token);
     Task<bool> ExpandFollowedAsync(CancellationToken token);
     Task ClearAsync(CancellationToken token);
-    Task<bool> ClickSignAsync(string display, string forum, CancellationToken token);
+    Task<bool> ClickSignAsync(string display, string forum, string? profile, CancellationToken token);
     Task<bool> ClickReplyAsync(string display, Post post, CancellationToken token);
 }
 
@@ -29,4 +29,4 @@ public interface ITiebaService
     Task<Observation> VerifyReplyAsync(string owner, Post post, CancellationToken token);
 }
 
-public record Observation(bool? Completed, int? Experience = null);
+public record Observation(bool? Completed, int? Experience = null, int? Level = null);

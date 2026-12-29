@@ -19,7 +19,8 @@ public sealed partial class Operations(ITiebaService site, TaskJournal journal)
     }
 
     public async Task SignAsync(string owner, IEnumerable<Forum> forums, DateOnly date,
-        IProgress<(int Done, int Total)>? progress, CancellationToken token)
+        IProgress<(int Done, int Total)>? progress, CancellationToken token,
+        Func<string, Observation, CancellationToken, Task>? observed = null)
     {
         if (string.IsNullOrEmpty(owner)) throw new SiteException(Problem.Login, "请先登录。");
         if (!await single.WaitAsync(0, token)) throw new InvalidOperationException("已有写任务。");
@@ -44,10 +45,17 @@ public sealed partial class Operations(ITiebaService site, TaskJournal journal)
                     }
                     else
                     {
+                        async Task<Observation> ObserveAsync(bool verify, CancellationToken ct)
+                        {
+                            var data = verify ? await site.VerifySignAsync(owner, f.Name, ct)
+                                : await site.InspectSignAsync(owner, f.Name, ct);
+                            if (observed != null) await observed(f.Name, data, ct);
+                            return data;
+                        }
                         var result = await ExecuteAsync(entry, prior,
-                            t => site.InspectSignAsync(owner, f.Name, t),
+                            t => ObserveAsync(false, t),
                             t => site.SubmitSignAsync(owner, f.Name, t),
-                            t => site.VerifySignAsync(owner, f.Name, t), token);
+                            t => ObserveAsync(true, t), token);
                         if (!result.Done) return;
                     }
                 }

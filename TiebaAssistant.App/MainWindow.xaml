@@ -87,7 +87,8 @@
  <DockPanel>
  <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,12">
   <Button Content="同步关注" Command="{Binding SyncCommand}" IsEnabled="{Binding CanBrowse}"/>
-  <Button Content="切换当前勾选" Command="{Binding SelectVisibleCommand}"/>
+  <Button Content="全选 / 清空" Command="{Binding SelectVisibleCommand}"/>
+  <Button Content="刷新所选详情" Command="{Binding RefreshDetailsCommand}" IsEnabled="{Binding CanBrowse}" ToolTip="只读取勾选贴吧的等级、经验和签到状态"/>
   <Button Content="签到所选" Command="{Binding SignSelectedCommand}" IsEnabled="{Binding CanBrowse}"/>
   <Button Content="全部签到" Command="{Binding SignAllCommand}" IsEnabled="{Binding CanBrowse}" Style="{StaticResource Primary}"/>
   <Button Content="{Binding PauseTitle}" Command="{Binding TogglePauseCommand}" IsEnabled="{Binding CanToggle}"/>

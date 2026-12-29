@@ -98,21 +98,26 @@ public sealed partial class BrowserService(JsonStore store) : IBrowser
         {
             token.ThrowIfCancellationRequested();
             core.Navigate(location.AbsoluteUri);
-            // 主页广告等资源可能延迟加载。仅在主文档成功且本人侧栏就绪时提前读取。
-            if (location == TiebaService.Home)
+            // 等待目标页主文档与当前账号的关键区域，避免被无关资源拖到超时。
+            if (location == TiebaService.Home || location.AbsolutePath == "/f")
             {
                 for (var attempt = 0; attempt < 10 && !completed.Task.IsCompleted; attempt++)
                 {
                     await Task.WhenAny(completed.Task, Task.Delay(500, token));
                     token.ThrowIfCancellationRequested();
-                    if (completed.Task.IsCompleted || id != lastNavigation || blocked != null) continue;
+                    if (completed.Task.IsCompleted || id == null || id != lastNavigation || blocked != null ||
+                        !Uri.TryCreate(core.Source, UriKind.Absolute, out var current) || current != location) continue;
                     var ready = await core.ExecuteScriptAsync("""
-                      location.href==='https://tieba.baidu.com/' &&
+                      location.origin==='https://tieba.baidu.com' &&
                       performance.getEntriesByType('navigation')[0]?.responseStatus===200 &&
                       document.readyState!=='loading' &&
                       !!document.querySelector('.top-nav-bar .user-or-login img.user-avatar') &&
                       !!document.querySelector('.left-nav-wrapper .main a.menu-item[href*="/home/main"]') &&
-                      !!document.querySelector('.left-nav-wrapper .list-item a.forum-card-wrapper')
+                      (location.pathname==='/' ? !!document.querySelector('.left-nav-wrapper .list-item a.forum-card-wrapper') :
+                        location.pathname==='/f' &&
+                        !!document.querySelector('.head-container .forum-desc .forum-name') &&
+                        !!document.querySelector('.head-container .forum-operate .follow-sign') &&
+                        !!document.querySelector('.frs-sidebar .bar-content .progress-text'))
                       """).WaitAsync(TimeSpan.FromSeconds(3), token);
                     if (ready == "true" && id == lastNavigation && blocked == null)
                     {
@@ -142,7 +147,7 @@ public sealed partial class BrowserService(JsonStore store) : IBrowser
         if (!TiebaService.IsTieba(uri)) return new Document(uri, "");
         var generation = lastNavigation;
         var json = await Web.ExecuteScriptAsync(Snapshot).WaitAsync(TimeSpan.FromSeconds(8), token);
-        if (generation != lastNavigation || navigating || Web.Source != uri.AbsoluteUri)
+        if (generation != lastNavigation || navigating || new Uri(Web.Source) != uri)
             throw new SiteException(Problem.Layout, "页面已变化，请重新确认。");
         var html = await Task.Run(() => JsonSerializer.Deserialize<string>(json), token);
         return new Document(uri, html ?? throw new SiteException(Problem.Layout, "无法识别页面，待适配。"));
@@ -219,6 +224,36 @@ public sealed partial class BrowserService(JsonStore store) : IBrowser
         p.append(x);
         for(const child of e.childNodes) copy(child,x);
       }
+      function readLevel(root) {
+        const icon = root?.querySelector('.level-icon use');
+        if (!icon || !visible(icon)) return null;
+        return /^#level_(\d{1,2})$/.exec(icon.href?.baseVal || '')?.[1] ?? null;
+      }
+      function projectForum() {
+        if (location.pathname !== '/f') return;
+        const headings = [...document.querySelectorAll('.head-container .forum-desc .forum-name')].filter(visible);
+        if (!headings.length) return;
+        const header = headings[0].closest('.head-container');
+        const panel = out.createElement('section');
+        panel.className = 'ta-forum';
+        out.body.append(panel);
+        if (headings.length !== 1) return;
+        panel.setAttribute('data-name', headings[0].innerText.trim());
+        const signs = [...header.querySelectorAll('.forum-operate .follow-sign')].filter(visible);
+        if (signs.length === 1) {
+          const button = signs[0];
+          const label = button.innerText.trim();
+          if (label !== '签到' || !button.closest('[disabled],[aria-disabled=true],.disabled'))
+            panel.setAttribute('data-sign', label);
+        }
+        const cards = [...document.querySelectorAll('.frs-sidebar .bar-content .my-card')].filter(visible);
+        if (cards.length !== 1) return;
+        const level = readLevel(cards[0]);
+        if (level) panel.setAttribute('data-level', level);
+        const progress = [...cards[0].closest('.bar-content').querySelectorAll('.progress .progress-text')].filter(visible);
+        if (progress.length === 1) panel.setAttribute('data-progress', progress[0].innerText.trim());
+      }
+      projectForum();
       const nav=document.querySelector('.left-nav-wrapper');
       const avatar=document.querySelector('.top-nav-bar .user-or-login img.user-avatar');
       if(nav && visible(nav) && avatar && visible(avatar)){
@@ -236,6 +271,8 @@ public sealed partial class BrowserService(JsonStore store) : IBrowser
             for(const a of box.querySelectorAll('.list-wrapper .list-item a.forum-card-wrapper')){
               if(!visible(a))continue;
               const item=out.createElement('li');
+              const level=readLevel(a);
+              if(level) item.setAttribute('data-level',level);
               copy(a,item);
               list.append(item);
             }

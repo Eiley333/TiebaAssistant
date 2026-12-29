@@ -69,6 +69,23 @@ public class PageTests
         await Assert.ThrowsAsync<SiteException>(() => site.FollowedAsync(Login("auth").Owner, default));
     }
 
+    [Theory]
+    [InlineData("签到", false)]
+    [InlineData("已签到", true)]
+    [InlineData("连签1天", true)]
+    [InlineData("连签 120 天", true)]
+    [InlineData("连签0天", null)]
+    [InlineData("连签1天领礼包", null)]
+    [InlineData("签到活动", null)]
+    [InlineData("签到中", null)]
+    public void ReadsOnlyCurrentForum(string label, bool? expected)
+    {
+        var html = $"<div class='forum-name'>别的吧</div><section class='ta-forum' data-name='旅行吧' data-level='6' data-progress='经验 176/200' data-sign='{label}'></section>";
+        var dom = TiebaService.Parse(new(Travel, html));
+        Assert.Equal(new Observation(expected, 176, 6), TiebaService.SignState(Travel, dom, "旅行"));
+        Assert.Throws<SiteException>(() => TiebaService.SignState(TiebaService.ForumUri("别的"), dom, "别的"));
+    }
+
     [Fact]
     public void DoesNotTreatPageTextAsSignEvidence()
     {
@@ -101,7 +118,7 @@ public class PageTests
         public Task<Document> ReadAsync(CancellationToken token) => Task.FromResult(new Document(Location, Location.Query.Length == 0 ? first : second));
         public Task<bool> ExpandFollowedAsync(CancellationToken token) => Task.FromResult(false);
         public Task ClearAsync(CancellationToken token) => throw new NotSupportedException();
-        public Task<bool> ClickSignAsync(string display, string forum, CancellationToken token) => throw new NotSupportedException();
+        public Task<bool> ClickSignAsync(string display, string forum, string? profile, CancellationToken token) => throw new NotSupportedException();
         public Task<bool> ClickReplyAsync(string display, Post post, CancellationToken token) => throw new NotSupportedException();
     }
 }
