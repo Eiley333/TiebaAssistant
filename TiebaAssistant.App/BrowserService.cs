@@ -17,6 +17,8 @@ public sealed partial class BrowserService(JsonStore store) : IBrowser
     private bool navigating;
     private ulong lastNavigation;
     private string? blocked;
+    // 在桌面版宽度下显示“我的”和关注列表。WebView2 从后台切回时可能恢复站点缩放。
+    private const double DesktopWidth = 1360;
 
     public async Task AttachAsync(WebView2 host, CancellationToken token)
     {
@@ -25,12 +27,15 @@ public sealed partial class BrowserService(JsonStore store) : IBrowser
         if (string.IsNullOrWhiteSpace(version)) throw new WebView2RuntimeNotFoundException();
         var env = await CoreWebView2Environment.CreateAsync(null, store.Profile,
             new CoreWebView2EnvironmentOptions { Language = "zh-CN" }).WaitAsync(TimeSpan.FromSeconds(35), token);
-        await host.EnsureCoreWebView2Async(env).WaitAsync(TimeSpan.FromSeconds(35), token);
         void FitPage()
         {
-            if (host.ActualWidth > 0) host.ZoomFactor = Math.Clamp(host.ActualWidth / 1360, 0.45, 0.9);
+            if (host.ActualWidth > 0)
+                host.ZoomFactor = Math.Clamp(host.ActualWidth / DesktopWidth, 0.4, 1.0);
         }
+        FitPage();
+        await host.EnsureCoreWebView2Async(env).WaitAsync(TimeSpan.FromSeconds(35), token);
         host.SizeChanged += (_, _) => FitPage();
+        host.IsVisibleChanged += (_, _) => { if (host.IsVisible) FitPage(); };
         FitPage();
         Web.Settings.IsPasswordAutosaveEnabled = false;
         Web.Settings.IsGeneralAutofillEnabled = false;
@@ -113,18 +118,22 @@ public sealed partial class BrowserService(JsonStore store) : IBrowser
                       location.origin==='https://tieba.baidu.com' &&
                       performance.getEntriesByType('navigation')[0]?.responseStatus===200 &&
                       document.readyState!=='loading' &&
+                      (location.pathname==='/' &&
+                       document.querySelector('.top-nav-bar .user-or-login')?.innerText.trim()==='登录' &&
+                       !document.querySelector('.top-nav-bar .user-or-login img.user-avatar') ? 'login' :
                       !!document.querySelector('.top-nav-bar .user-or-login img.user-avatar') &&
-                      !!document.querySelector('.left-nav-wrapper .main a.menu-item[href*="/home/main"]') &&
-                      (location.pathname.startsWith('/p/') ?
+                      (!!document.querySelector('.left-nav-wrapper .main a.menu-item[href*="/home/main"]') ||
+                       !!document.querySelector('.top-nav-bar img.left-bar')?.getClientRects().length) &&
+                      (location.pathname==='/' || (location.pathname.startsWith('/p/') ?
                         !!document.querySelector('.center-content .image-text .pc-pb-title .pb-title') &&
                         !!document.querySelector('.enter-forum-wrapper a.forum-info-left') :
-                       location.pathname==='/' ? !!document.querySelector('.left-nav-wrapper .list-item a.forum-card-wrapper') :
                         location.pathname==='/f' &&
                         !!document.querySelector('.head-container .forum-desc .forum-name') &&
                         !!document.querySelector('.head-container .forum-operate .follow-sign') &&
-                        !!document.querySelector('.frs-sidebar .bar-content .progress-text'))
+                        !!document.querySelector('.frs-sidebar .bar-content .progress-text'))))
                       """).WaitAsync(TimeSpan.FromSeconds(3), token);
-                    if (ready == "true" && id == lastNavigation && blocked == null)
+                    // 新版首页未登录时没有头像。给登录态异步恢复留出时间，再由可见节点确认。
+                    if ((ready == "true" || ready == "\"login\"" && attempt >= 6) && id == lastNavigation && blocked == null)
                     {
                         navigating = false;
                         completed.TrySetResult();
@@ -151,11 +160,31 @@ public sealed partial class BrowserService(JsonStore store) : IBrowser
         var uri = new Uri(Web.Source);
         if (!TiebaService.IsTieba(uri)) return new Document(uri, "");
         var generation = lastNavigation;
-        var json = await Web.ExecuteScriptAsync(Snapshot).WaitAsync(TimeSpan.FromSeconds(8), token);
-        if (generation != lastNavigation || navigating || new Uri(Web.Source) != uri)
-            throw new SiteException(Problem.Layout, "页面已变化，请重新确认。");
-        var html = await Task.Run(() => JsonSerializer.Deserialize<string>(json), token);
-        return new Document(uri, html ?? throw new SiteException(Problem.Layout, "无法识别页面，待适配。"));
+        void CheckPage()
+        {
+            token.ThrowIfCancellationRequested();
+            if (generation != lastNavigation || navigating || blocked != null || new Uri(Web.Source) != uri)
+                throw new SiteException(Problem.Layout, "页面已变化，请重新确认。");
+        }
+        for (int attempt = 0; ; attempt++)
+        {
+            CheckPage();
+            var json = await Web.ExecuteScriptAsync(Snapshot).WaitAsync(TimeSpan.FromSeconds(8), token);
+            CheckPage();
+            // 数字仅表示当前页面处于折叠布局，不能作为登录证据。调整后重新读取可见节点。
+            if (!int.TryParse(json, out var width) || width <= 0)
+            {
+                var html = await Task.Run(() => JsonSerializer.Deserialize<string>(json), token);
+                return new Document(uri, html ?? throw new SiteException(Problem.Layout, "无法识别页面，待适配。"));
+            }
+            if (attempt == 0 && width < DesktopWidth)
+            {
+                var host = view!;
+                host.ZoomFactor = Math.Clamp(host.ZoomFactor * width / DesktopWidth, 0.35, 1.0);
+            }
+            if (attempt >= 5) return new Document(uri, "");
+            await Task.Delay(200, token);
+        }
     }, token);
 
     public Task<bool> ExpandFollowedAsync(CancellationToken token) => Dispatch(async () =>
@@ -198,7 +227,7 @@ public sealed partial class BrowserService(JsonStore store) : IBrowser
           out.body.setAttribute('data-ta-blocked','1');
           return out.documentElement.outerHTML;
       }
-      if ([...document.querySelectorAll('a,button')].some(e=>visible(e) && e.innerText.trim()==='登录' && e.getBoundingClientRect().top < 180))
+      if ([...document.querySelectorAll('a,button,.top-nav-bar .user-or-login')].some(e=>visible(e) && e.innerText.trim()==='登录' && e.getBoundingClientRect().top < 180))
           out.body.setAttribute('data-ta-login','1');
       let budget=24000;
       if (/^\/p\/\d+\/?$/.test(location.pathname)) {
@@ -244,6 +273,9 @@ public sealed partial class BrowserService(JsonStore store) : IBrowser
         out.body.append(panel);
         if (headings.length !== 1) return;
         panel.setAttribute('data-name', headings[0].innerText.trim());
+        if ([...header.querySelectorAll('.forum-operate button,.forum-operate [role=button],.forum-operate .operate-btn')]
+          .some(e=>visible(e) && /^\+?关注$/.test(e.innerText.replace(/\s/g,''))))
+          panel.setAttribute('data-ta-unfollowed','1');
         const signs = [...header.querySelectorAll('.forum-operate .follow-sign')].filter(visible);
         if (signs.length === 1) {
           const button = signs[0];
@@ -259,13 +291,15 @@ public sealed partial class BrowserService(JsonStore store) : IBrowser
         if (progress.length === 1) panel.setAttribute('data-progress', progress[0].innerText.trim());
       }
       projectForum();
-      const nav=document.querySelector('.left-nav-wrapper');
-      const avatar=document.querySelector('.top-nav-bar .user-or-login img.user-avatar');
-      if(nav && visible(nav) && avatar && visible(avatar)){
-        const me=[...nav.querySelectorAll('.main a.menu-item')].filter(a=>visible(a) && a.innerText.trim()==='我的' &&
+      const avatar=[...document.querySelectorAll('.top-nav-bar .user-or-login img.user-avatar')].some(visible);
+      if(avatar && !out.body.hasAttribute('data-ta-login')){
+        const me=[...document.querySelectorAll('.left-nav-wrapper .main a.menu-item')].filter(a=>visible(a) && a.innerText.trim()==='我的' &&
           a.origin===location.origin && a.pathname==='/home/main');
+        if(!me.length && [...document.querySelectorAll('.top-nav-bar img.left-bar')].some(visible) &&
+           !document.querySelector('[role=dialog],.captcha,.verify-wrap')) return innerWidth;
         const id=me.length===1 && new URL(me[0].href).searchParams.get('id');
         if(id && id.length<=180){
+          const nav=me[0].closest('.left-nav-wrapper');
           out.body.setAttribute('data-ta-profile',id);
           if (/^\/p\/\d+\/?$/.test(location.pathname)) {
             const shown=s=>[...document.querySelectorAll(s)].filter(visible);

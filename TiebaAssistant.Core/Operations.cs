@@ -26,14 +26,15 @@ public sealed partial class Operations(ITiebaService site, TaskJournal journal)
         if (!await single.WaitAsync(0, token)) throw new InvalidOperationException("已有写任务。");
         try
         {
-            var list = forums.DistinctBy(f => f.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            var list = forums.Where(f => f.IsFollowed).Select(f => f.ForDay(date))
+                .DistinctBy(f => f.Name, StringComparer.OrdinalIgnoreCase).ToList();
             int done = 0;
             progress?.Report((0, list.Count));
             foreach (var f in list)
             {
                 await Pause.WaitAsync(token);
                 if (date != DateOnly.FromDateTime(DateTime.Now))
-                    throw new SiteException(Problem.Timeout, "日期已变化，请重新同步。");
+                    throw new SiteException(Problem.Timeout, "日期已变化，已停止本次任务，请重新选择签到范围。");
                 var key = TaskJournal.SignKey(f.Name, date);
                 var prior = journal.Find(owner, key);
                 if (prior?.Done != true)

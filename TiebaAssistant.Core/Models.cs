@@ -34,6 +34,7 @@ public static class Labels
         OperationCanceledException => (Problem.None, "任务已取消"),
         TimeoutException => (Problem.Timeout, "等待网页超时"),
         System.Net.Http.HttpRequestException => (Problem.Network, "网络连接失败"),
+        InvalidDataException => (Problem.Storage, "账号或备份格式不匹配，未加载数据。"),
         IOException or UnauthorizedAccessException or System.Text.Json.JsonException =>
             (Problem.Storage, "本地数据读写失败，请检查文件和目录权限"),
         _ => (Problem.Unexpected, "操作未完成，请查看本地日志")
@@ -50,11 +51,54 @@ public sealed record Settings
     public int LogDays { get; init; } = 14;
     public bool Tray { get; init; }
     public bool Startup { get; init; }
-    public bool IsValid => LogDays is >= 1 and <= 365 && TimeOnly.TryParseExact(DailyTime, "HH:mm", out _);
+    public bool CacheEnabled { get; init; } = true;
+    public bool LoadCache { get; init; } = true;
+    public bool AutoSync { get; init; } = true;
+    public int SyncDays { get; init; } = 1;
+    public bool SyncDetails { get; init; }
+    public bool UpdateDetails { get; init; } = true;
+    public bool ShowTimes { get; init; } = true;
+    public bool IsValid => SyncDays is >= 1 and <= 365 && LogDays is >= 1 and <= 365 && TimeOnly.TryParseExact(DailyTime, "HH:mm", out _);
 }
 
-public sealed record Forum(string Name, int? Level = null, int? Experience = null, bool? Signed = null);
-public sealed record ForumCache(string Owner, DateOnly Date, List<Forum> Forums);
+public sealed record Forum(string Name, int? Level = null, int? Experience = null, bool? Signed = null,
+    int? ExperienceLimit = null, bool IsFollowed = true, DateOnly? LastSignedDate = null,
+    DateTime? LastSignCheckedAt = null, DateTime? LastDetailUpdatedAt = null, DateTime? LastFollowVerifiedAt = null)
+{
+    public Forum ForDay(DateOnly day) => this with { Signed = LastSignedDate == day ? true :
+        LastSignCheckedAt is DateTime time && DateOnly.FromDateTime(time) == day ? Signed : null };
+
+    public Forum Observe(Observation data, DateTime now, bool details = true) => this with
+    {
+        Level = details ? data.Level ?? Level : Level,
+        Experience = details ? data.Experience ?? Experience : Experience,
+        ExperienceLimit = details ? data.Limit ?? ExperienceLimit : ExperienceLimit,
+        LastDetailUpdatedAt = details && data.Experience.HasValue ? now : LastDetailUpdatedAt,
+        Signed = data.Completed ?? ForDay(DateOnly.FromDateTime(now)).Signed,
+        LastSignCheckedAt = data.Completed.HasValue ? now : LastSignCheckedAt,
+        LastSignedDate = data.Completed == true ? DateOnly.FromDateTime(now) : LastSignedDate
+    };
+}
+public sealed record ForumCache(string Owner, DateOnly Date, List<Forum> Forums, DateTime? LastSync = null)
+{
+    public bool Due(DateOnly day, int days) => Date == default || Date > day || day.DayNumber - Date.DayNumber >= days;
+
+    public ForumCache Merge(IReadOnlyList<Forum> rows, DateTime now)
+    {
+        if (rows.Count == 0 || rows.Any(r => string.IsNullOrWhiteSpace(r.Name) || r.Name.Length > 64))
+            throw new SiteException(Problem.Layout, "未识别完整名单，已保留原有缓存。");
+        var old = Forums.ToDictionary(f => f.Name, StringComparer.OrdinalIgnoreCase);
+        var merged = new List<Forum>();
+        foreach (var row in rows.DistinctBy(f => f.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            var previous = old.Remove(row.Name, out var saved) ? saved : new Forum(row.Name);
+            merged.Add(previous.Observe(new(row.Signed, row.Experience, row.Level, row.ExperienceLimit), now)
+                with { IsFollowed = true, LastFollowVerifiedAt = now });
+        }
+        merged.AddRange(old.Values.Select(f => f with { IsFollowed = false, LastFollowVerifiedAt = now }));
+        return new(Owner, DateOnly.FromDateTime(now), merged, now);
+    }
+}
 public sealed record Post(string Title, string Url, bool Favorite = false, string Draft = "", string Forum = "");
 public sealed record Targets(Dictionary<string, Dictionary<string, List<Post>>> Accounts);
 public record Entry(string Owner, DateOnly Date, string Key, string Activity, string Target,

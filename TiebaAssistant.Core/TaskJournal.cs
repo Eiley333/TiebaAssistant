@@ -8,6 +8,21 @@ public sealed class TaskJournal(IStore store)
 {
     private readonly SemaphoreSlim gate = new(1);
     private Entry[] entries = [];
+    private IStore destination = store;
+    private string? boundOwner;
+    public async Task BindAsync(string owner, IStore scope, Entry[] history, CancellationToken token)
+    {
+        if (history.Any(e => e.Owner != owner)) throw new InvalidDataException("历史记录账号不匹配。");
+        await gate.WaitAsync(token);
+        try
+        {
+            destination = scope;
+            boundOwner = owner;
+            Volatile.Write(ref entries, history.Select(e => e.Status == JobStatus.Running
+                ? e with { Status = JobStatus.Cancelled, Note = "上次读取中断" } : e).ToArray());
+        }
+        finally { gate.Release(); }
+    }
     public IReadOnlyList<Entry> Entries => Volatile.Read(ref entries);
     public event Action<Entry>? Changed;
     public static string SignKey(string forum, DateOnly day) => $"sign/{day:yyyyMMdd}/{forum.Trim().ToUpperInvariant()}";
@@ -17,10 +32,10 @@ public sealed class TaskJournal(IStore store)
 
     public async Task InitializeAsync(CancellationToken token)
     {
-        var loaded = await store.ReadAsync<Entry[]>("history", [], token);
+        var loaded = await destination.ReadAsync<Entry[]>("history", [], token);
         entries = loaded.Select(e => e.Status == JobStatus.Running
             ? e with { Status = JobStatus.Cancelled, Note = "上次读取中断" } : e).ToArray();
-        await store.WriteAsync("history", entries, token);
+        await destination.WriteAsync("history", entries, token);
     }
 
     public async Task SaveAsync(Entry item, CancellationToken token)
@@ -28,8 +43,9 @@ public sealed class TaskJournal(IStore store)
         await gate.WaitAsync(token);
         try
         {
+            if (boundOwner != null && item.Owner != boundOwner) throw new InvalidOperationException("任务账号已变更。");
             Entry[] next = [item, ..entries.Where(e => e.Owner != item.Owner || e.Key != item.Key)];
-            await store.WriteAsync("history", next, token);
+            await destination.WriteAsync("history", next, token);
             Volatile.Write(ref entries, next);
         }
         finally { gate.Release(); }

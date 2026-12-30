@@ -46,6 +46,7 @@ public sealed class WebViewTests
             ["/p/456"] = PageTests.Html("sidebar") + PageTests.Html("modern-thread"),
             ["/i/fixture"] = PageTests.Html("auth") + PageTests.Html("page1"),
             ["/sidebar"] = PageTests.Html("sidebar"),
+            ["/compact"] = PageTests.Html("compact-home"),
             ["/verify"] = PageTests.Html("challenge")
         };
         var win = new Window { ShowInTaskbar = false, ShowActivated = false, Width = 900, Height = 600, Opacity = 0 };
@@ -93,19 +94,37 @@ public sealed class WebViewTests
                 Assert.Equal(["甲", "乙", "丙"], followed.Select(f => f.Name));
                 Assert.All(followed, f => Assert.Null(f.Signed));
                 Assert.Equal(5, followed[0].Level);
+                await browser.NavigateAsync(new(TiebaService.Home, "/compact"), token);
+                view.ZoomFactor = 1.0;
+                await Task.Delay(250, token);
+                Assert.Equal("true", await view.CoreWebView2.ExecuteScriptAsync(
+                    "innerWidth < 1200 && document.querySelector('img.left-bar').getClientRects().length===1"));
+                var resized = await site.AccountAsync(false, token);
+                Assert.Equal(modern.Owner, resized.Owner);
+                Assert.Equal("甲", Assert.Single(await site.FollowedAsync(resized.Owner, token)).Name);
+                // 只有头像或隐藏的本人链接不能恢复账号，菜单仍折叠也不能猜测身份。
+                await view.CoreWebView2.ExecuteScriptAsync(
+                    "document.querySelectorAll('.left-nav-wrapper').forEach(e=>e.hidden=true);document.querySelector('.left-bar').style.display='block'");
+                Assert.Equal(LoginState.Unknown, (await site.AccountAsync(false, token)).State);
+                await view.CoreWebView2.ExecuteScriptAsync("document.body.className='captcha';document.body.prepend('安全验证')");
+                Assert.Equal(LoginState.Challenge, (await site.AccountAsync(false, token)).State);
+                fixtures["/f"] = PageTests.Html("modern-forum").Replace("<div class=\"forum-operate\">",
+                    "<div class=\"forum-operate\"><button>+ 关注</button>");
+                await Assert.ThrowsAsync<SiteException>(() => site.InspectSignAsync(modern.Owner, "旅行", token));
+                Assert.False(await browser.ClickSignAsync(modern.Display, "旅行", "fixture", token));
                 fixtures["/f"] = PageTests.Html("modern-forum");
                 var before = await site.InspectSignAsync(modern.Owner, "旅行", token);
-                Assert.Equal(new Observation(false, 40, 6), before);
+                Assert.Equal(new Observation(false, 40, 6, 200), before);
                 Assert.Equal(new ForumProgress(40, 200, 6), await site.ReadForumProgressAsync(modern.Owner, "旅行", token));
                 Assert.False(await browser.ClickSignAsync(modern.Display, "旅行", "other", token));
                 Assert.False(await browser.ClickSignAsync(modern.Display, "其他", "fixture", token));
                 Assert.True(await site.SubmitSignAsync(modern.Owner, "旅行", token));
                 var justClicked = await browser.ReadAsync(token);
-                Assert.Equal(new Observation(true, 40, 6),
+                Assert.Equal(new Observation(true, 40, 6, 200),
                     TiebaService.SignState(justClicked.Location, TiebaService.Parse(justClicked), "旅行"));
                 // 模拟官网连签文案先变化、重新进入吧页才显示新的经验。
                 fixtures["/f"] = fixtures["/f"].Replace(">签到<", ">连签1天<").Replace("40/200", "42/200");
-                Assert.Equal(new Observation(true, 42, 6), await site.VerifySignAsync(modern.Owner, "旅行", token));
+                Assert.Equal(new Observation(true, 42, 6, 200), await site.VerifySignAsync(modern.Owner, "旅行", token));
                 Assert.False(await site.SubmitSignAsync(modern.Owner, "旅行", token));
                 var bound = await site.ReadPostAsync(modern.Owner, "旅行", "https://tieba.baidu.com/p/456", token);
                 Assert.Equal("周末去哪玩", bound.Title);
@@ -134,7 +153,9 @@ public sealed class WebViewTests
             var (again, other) = await OpenAsync();
             using (again)
             {
+                fixtures["/"] = "<div class='top-nav-bar'><div class='user-or-login'>登录</div></div>";
                 await other.NavigateAsync(TiebaService.Home, token);
+                Assert.Equal(LoginState.LoggedOut, (await new TiebaService(other).AccountAsync(false, token)).State);
                 Assert.Equal("\"ok\"", await again.CoreWebView2.ExecuteScriptAsync("localStorage.getItem('fixture')"));
                 await other.ClearAsync(token);
                 await other.NavigateAsync(TiebaService.Home, token);

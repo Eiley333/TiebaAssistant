@@ -10,7 +10,8 @@ public sealed partial class Operations
         return "https://tieba.baidu.com" + u.AbsolutePath.TrimEnd('/');
     }
 
-    public async Task<Entry> ReplyAsync(string owner, Post post, bool confirmed, CancellationToken token)
+    public async Task<Entry> ReplyAsync(string owner, Post post, bool confirmed, CancellationToken token,
+        Func<ForumProgress, CancellationToken, Task>? observed = null)
     {
         if (string.IsNullOrWhiteSpace(owner)) throw new SiteException(Problem.Login, "请先登录。");
         if (!confirmed || string.IsNullOrWhiteSpace(post.Draft) || CanonicalPost(post.Url) != post.Url)
@@ -65,6 +66,7 @@ public sealed partial class Operations
                     current = await site.ReadForumProgressAsync(owner, post.Forum, token);
                 }
                 var delta = current?.ChangeFrom(baseline);
+                if (current != null && observed != null) await observed(current, token);
                 updated = result with
                 {
                     ExperienceDelta = delta,

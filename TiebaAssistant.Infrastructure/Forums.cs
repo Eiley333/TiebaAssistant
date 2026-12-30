@@ -65,7 +65,7 @@ public sealed partial class TiebaService
         return result.Values.ToList();
     }
 
-    public async Task<List<Forum>> FollowedAsync(string owner, CancellationToken token)
+    public async Task<FollowedList> FollowedAsync(string owner, CancellationToken token)
     {
         var result = new Dictionary<string, Forum>(StringComparer.OrdinalIgnoreCase);
         var visited = new HashSet<Uri>();
@@ -74,6 +74,13 @@ public sealed partial class TiebaService
         for (int i = 0; i < 100; i++)
         {
             var (uri, dom, _) = await CurrentAsync(owner, token);
+            // 常驻时侧栏可能仍是昨日页面。同步时重新加载首页，直接签到不走此路径。
+            if (i == 0 && (dom.Body?.HasAttribute("data-ta-title") == true ||
+                uri.AbsolutePath is "/" or "/f" && dom.Body?.HasAttribute("data-ta-profile") == true))
+            {
+                await browser.NavigateAsync(Home, token);
+                continue;
+            }
             var section = dom.QuerySelector(".follow-forums");
             if (section != null && dom.Body?.HasAttribute("data-ta-profile") == true)
             {
@@ -86,7 +93,7 @@ public sealed partial class TiebaService
                         var all = await Task.Run(() => ExtractForums(dom), token);
                         if (all.Count == 0 || all.Count != previous)
                             throw new SiteException(Problem.Layout, "列表有重复或无法识别的贴吧，请核对。");
-                        return all;
+                        return new(all, batch > 0 || more is "收起" or "收起全部");
                     }
                     if (more != "展开全部" || !await browser.ExpandFollowedAsync(token))
                         throw new SiteException(Problem.Layout, "无法确认关注列表是否完整，请查看官网侧栏。");
@@ -130,7 +137,7 @@ public sealed partial class TiebaService
                 // 只复用本次会话中已验证的列表路径，绝不保存原始查询串。
                 if (first.AbsolutePath.StartsWith("/i/") && first.Query.Length == 0)
                     lastList = (owner, new Uri(Home, first.AbsolutePath));
-                return result.Values.ToList();
+                return new(result.Values, visited.Count > 1);
             }
             listPath ??= uri.AbsolutePath;
             var url = Link(next);
@@ -191,8 +198,10 @@ public sealed partial class TiebaService
         var modern = ForumPanel(url, dom, name);
         if (modern != null)
         {
+            if (modern.HasAttribute("data-ta-unfollowed"))
+                throw new SiteException(Problem.Layout, "页面显示尚未关注该吧，请核对关注列表。");
             var level = Number(modern.GetAttribute("data-level") ?? "", @"^(\d{1,2})$");
-            var current = ProgressOf(modern)?.Current;
+            var progress = ProgressOf(modern);
             bool? signed = modern.GetAttribute("data-sign") switch
             {
                 "已签到" or "已签" or "今日已签到" or "今日已签" => true,
@@ -200,7 +209,7 @@ public sealed partial class TiebaService
                 "签到" => false,
                 _ => null
             };
-            return new(signed, current, level);
+            return new(signed, progress?.Current, level, progress?.Limit);
         }
         var area = dom.QuerySelector("#sign_mod");
         if (area == null) throw new SiteException(Problem.MissingElement, "签到区域待适配。");

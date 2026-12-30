@@ -44,6 +44,7 @@ public partial class App : Application
                 await browser.AttachAsync(((MainWindow)MainWindow).Browser, vm.Token);
                 browser.Changed += vm.PageChanged;
                 vm.BrowserReady();
+                await vm.RestoreSessionAsync();
                 vm.StartClock();
             }
             catch (OperationCanceledException) when (vm.Token.IsCancellationRequested)

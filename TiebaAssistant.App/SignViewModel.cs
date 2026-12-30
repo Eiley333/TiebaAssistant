@@ -10,12 +10,13 @@ namespace TiebaAssistant.App;
 
 public partial class ForumRow(Forum model) : ObservableObject
 {
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(Level), nameof(Experience))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(Level), nameof(Experience), nameof(UpdatedAt))]
     private Forum modelValue = model;
     public Forum Model => ModelValue;
     public string Name => Model.Name;
     public int? Level => Model.Level;
     public int? Experience => Model.Experience;
+    public string UpdatedAt => Model.LastDetailUpdatedAt?.ToString("MM-dd HH:mm") ?? "未记录";
     public void Update(Forum data) => ModelValue = data;
     [ObservableProperty] private bool selected;
     [ObservableProperty] private string state = "未知";
@@ -26,11 +27,12 @@ public partial class ForumRow(Forum model) : ObservableObject
 public partial class ShellViewModel
 {
     private bool readingDetails;
+    [ObservableProperty] private string cacheStatus = "尚未登录", breakdown = "等待加载关注列表";
     private ForumCache cache = new("", default, []);
     private CancellationTokenSource? active;
     public ObservableCollection<ForumRow> Forums { get; } = [];
     public ICollectionView VisibleForums => CollectionViewSource.GetDefaultView(Forums);
-    public string[] Filters { get; } = ["全部状态", "待签到", "已签到", "未知", "异常或待处理"];
+    public string[] Filters { get; } = ["全部状态", "未签到", "已签到", "待核验", "异常或待处理"];
     [ObservableProperty] private string search = "";
     [ObservableProperty] private int filter;
     private (string Owner, DateOnly Date, string[] Names)? remainingPlan;
@@ -45,35 +47,41 @@ public partial class ShellViewModel
     partial void OnSearchChanged(string value) => VisibleForums.Refresh();
     partial void OwnerChanged()
     {
+        DeferSync();
         triedFollowed = false;
+        DiscardPlan();
+        Search = "";
+        Filter = 0;
+        Messages.Clear();
+        if (!LoggedIn)
+        {
+            cache = new("", default, []);
+            targets = new(new());
+        }
+        History = LoggedIn ? journal.Entries : [];
         SwitchTargets();
         ShowCache();
         TryLoadFollowed();
     }
 
-    private async Task LoadForumsAsync(CancellationToken token)
+    private void ConfigureForums()
     {
-        await journal.InitializeAsync(token);
-        cache = await store.ReadAsync("forums", cache, token);
-        if (cache.Owner.Length == 0) await store.WriteAsync("forums", cache, token);
         VisibleForums.Filter = x => x is ForumRow row && row.Name.Contains(Search.Trim(), StringComparison.OrdinalIgnoreCase)
             && Filter switch
             {
-                1 => !row.Done, 2 => row.Done, 3 => row.State == "未知",
-                4 => !row.Done && row.Detail.Length > 0, _ => true
+                1 => row.State == "未签到", 2 => row.Done, 3 => row.State == "待核验",
+                4 => !row.Done && row.State is not ("未签到" or "待核验"), _ => true
             };
         journal.Changed += item => Application.Current.Dispatcher.InvokeAsync(() => Updated(item));
     }
 
     private void Updated(Entry entry)
     {
-        if (entry.Owner == owner)
-        {
-            var row = Forums.FirstOrDefault(f => f.Name == entry.Target);
-            if (entry.Activity == "签到" && row != null) RefreshRow(row);
-            VisibleForums.Refresh();
-            UpdateCounts();
-        }
+        if (entry.Owner != owner) return;
+        var row = Forums.FirstOrDefault(f => f.Name == entry.Target);
+        if (entry.Activity == "签到" && row != null) RefreshRow(row);
+        VisibleForums.Refresh();
+        UpdateCounts();
         if (entry.Problem == Problem.Login || entry.Status == JobStatus.LoginExpired) SetAccount(new(LoginState.LoggedOut));
         if (entry.Problem == Problem.Restricted) SetAccount(new(LoginState.Challenge));
         if (entry.Status == JobStatus.ManualInterventionRequired) needsReview = true;
@@ -87,14 +95,18 @@ public partial class ShellViewModel
         Forums.Clear();
         if (owner == cache.Owner && LoggedIn)
         {
-            foreach (var f in cache.Forums)
+            foreach (var f in cache.Forums.Where(f => f.IsFollowed))
             {
-                var row = new ForumRow(cache.Date == Today ? f : f with { Signed = null });
+                var row = new ForumRow(f.ForDay(Today));
                 row.Selected = selected?.Contains(f.Name) == true;
                 RefreshRow(row);
                 Forums.Add(row);
             }
         }
+        CacheStatus = !LoggedIn ? "请先登录" : Forums.Count == 0 ? "暂无列表，请加载缓存或同步关注" :
+            (settings.CacheEnabled ? "本地缓存" : "仅本次会话") + $" · {Forums.Count} 个贴吧" +
+            (settings.ShowTimes ? " · 上次同步 " + (cache.LastSync?.ToString("yyyy-MM-dd HH:mm") ??
+                (cache.Date == default ? "未记录" : cache.Date.ToString("yyyy-MM-dd"))) : "");
         RefreshChoices();
         UpdateCounts();
     }
@@ -104,7 +116,9 @@ public partial class ShellViewModel
         var item = journal.Find(owner, TaskJournal.SignKey(row.Name, Today));
         bool unresolved = item?.Uncertain == true || item?.Status == JobStatus.UnknownResult;
         row.State = item?.Done == true || row.Model.Signed == true ? "已签到" :
-            unresolved ? "结果未知" : row.Model.Signed == false ? "未签到" : "未知";
+            unresolved ? "结果未知" :
+            item?.Status is JobStatus.Failed or JobStatus.LoginExpired or JobStatus.ManualInterventionRequired ? "待处理" :
+            row.Model.Signed == false ? "未签到" : "待核验";
         row.Detail = item == null || (item.Status == JobStatus.ManualInterventionRequired &&
             !unresolved && row.Model.Signed != null && item.Problem is Problem.Layout or Problem.MissingElement)
             ? "" : $"{item.State} · {item.Note}";
@@ -113,6 +127,9 @@ public partial class ShellViewModel
     private void UpdateCounts()
     {
         var done = Forums.Count(r => r.Done);
+        var pending = Forums.Count(r => r.State == "待核验");
+        var unsigned = Forums.Count(r => r.State == "未签到");
+        Breakdown = $"已确认 {done}　·　待核验 {pending}　·　未签到 {unsigned}　·　异常或待处理 {Forums.Count - done - pending - unsigned}";
         Count = Forums.Count == 0 ? "—" : Forums.Count.ToString();
         Completed = Forums.Count == 0 ? "—" : done.ToString();
         Remaining = Forums.Count == 0 ? "—" : (Forums.Count - done).ToString();
@@ -133,37 +150,33 @@ public partial class ShellViewModel
         var rows = await Operations.ReadAsync(t => site.FollowedAsync(accountKey, t), token);
         if (!LoggedIn || accountKey != owner)
             throw new SiteException(Problem.Layout, "账号已变化，请重新同步关注列表。");
-        if (cache.Owner == owner && cache.Date == Today)
-        {
-            var saved = cache.Forums.ToDictionary(f => f.Name, StringComparer.OrdinalIgnoreCase);
-            rows = rows.Select(f => saved.TryGetValue(f.Name, out var old)
-                ? f with { Experience = f.Experience ?? old.Experience, Signed = f.Signed ?? old.Signed }
-                : f).ToList();
-        }
-        var updated = new ForumCache(accountKey, Today, rows);
-        await store.WriteAsync("forums", updated, token);
-        cache = updated;
+        var basis = settings.CacheEnabled && cache.Forums.Count == 0
+            ? (await store.ForAccount(accountKey).ReadAccountAsync(accountKey, token)).Cache : cache;
+        var previous = basis.Forums.Where(f => f.IsFollowed).Select(f => f.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (!rows.Complete && !previous.IsSubsetOf(rows.Select(r => r.Name)))
+            throw new SiteException(Problem.Layout, "未能确认名单完整，已保留原缓存，请在官网展开全部后重试。");
+        var updated = basis.Merge(rows, DateTime.Now);
+        var added = updated.Forums.Count(f => f.IsFollowed && !previous.Contains(f.Name));
+        var removed = updated.Forums.Count(f => !f.IsFollowed && previous.Contains(f.Name));
+        if (settings.CacheEnabled) await store.ForAccount(accountKey).WriteAsync("forums", updated, token);
         if (!LoggedIn || accountKey != owner)
             throw new SiteException(Problem.Layout, "账号已变化，请重新同步关注列表。");
+        cache = updated;
         ShowCache(Forums.Where(f => f.Selected).Select(f => f.Name).ToHashSet(StringComparer.OrdinalIgnoreCase));
-        Inform($"已同步 {rows.Count} 个贴吧。");
+        Inform($"已同步 {Forums.Count} 个贴吧，新增 {added}，取消关注 {removed}。");
     }
 
     private async Task SaveDetailsAsync(string name, Observation data, CancellationToken token)
     {
-        if (cache.Owner != owner || cache.Date != Today)
-            throw new SiteException(Problem.Layout, "账号或日期已变化，请重新同步。");
+        if (cache.Owner != owner || !LoggedIn)
+            throw new SiteException(Problem.Login, "账号已变化，请重新检测。");
         var row = Forums.First(r => r.Name == name);
-        var updated = row.Model with
-        {
-            Level = data.Level ?? row.Level,
-            Experience = data.Experience ?? row.Experience,
-            Signed = data.Completed
-        };
+        var updated = row.Model.Observe(data, DateTime.Now, !Signing || settings.UpdateDetails);
         if (updated != row.Model)
         {
             var next = cache with { Forums = cache.Forums.Select(f => f.Name == name ? updated : f).ToList() };
-            await store.WriteAsync("forums", next, token);
+            if (settings.CacheEnabled) await store.ForAccount(owner).WriteAsync("forums", next, token);
+            if (next.Owner != owner) throw new SiteException(Problem.Login, "账号已变化。");
             cache = next;
             row.Update(updated);
         }
@@ -184,9 +197,9 @@ public partial class ShellViewModel
 
     private async Task ReadDetailsAsync(ForumRow[] rows, CancellationToken token)
     {
-        if (!LoggedIn || cache.Owner != owner || cache.Date != Today || Forums.Count == 0)
+        if (!LoggedIn || cache.Owner != owner || Forums.Count == 0)
         {
-            Inform("请先登录并同步今天的关注列表。");
+            Inform("请先登录并加载关注列表。");
             return;
         }
         if (rows.Length == 0) { Inform("请勾选要刷新的贴吧。"); return; }
@@ -214,9 +227,9 @@ public partial class ShellViewModel
     [RelayCommand] private Task Sync() => Exclusive(async token =>
     {
         await SyncAsync(token);
-        var missing = Forums.Where(r => r.Experience == null || r.Model.Signed == null).ToArray();
-        if (missing.Length > 0) await ReadDetailsAsync(missing, token);
+        if (settings.SyncDetails) await ReadDetailsAsync(Forums.ToArray(), token);
     });
+    [RelayCommand] private Task RefreshAllDetails() => Exclusive(token => ReadDetailsAsync(Forums.ToArray(), token));
     [RelayCommand] private Task RefreshDetails() => Exclusive(token =>
         ReadDetailsAsync(Forums.Where(r => r.Selected).ToArray(), token));
     [RelayCommand] private Task SignAll() => Exclusive(t => RunSignsAsync(false, t));
@@ -231,10 +244,12 @@ public partial class ShellViewModel
     private async Task RunSignsAsync(bool selected, CancellationToken token, string[]? resume = null)
     {
         if (!LoggedIn) throw new SiteException(Problem.Login, "请先在账号管理中检测登录。");
-        if (Forums.Count > 0 && cache.Date != Today)
-            throw new SiteException(Problem.Layout, "关注列表来自之前的日期，请先重新同步。");
+        if (displayed != Today) RollDay();
+        // 名单长期未核验时仅核对关注关系，不逐吧预读详情。
+        if (Forums.Count > 0 && (cache.Date > Today || Today.DayNumber - cache.Date.DayNumber >= 7))
+            await SyncAsync(token);
         var list = Forums.Where(f => resume == null ? !selected || f.Selected : resume.Contains(f.Name))
-            .Select(f => f.Model).ToArray();
+            .Select(f => f.Model.ForDay(Today)).ToArray();
         if (resume != null && resume.Length != list.Length)
         {
             DiscardPlan();
@@ -245,6 +260,7 @@ public partial class ShellViewModel
         DiscardPlan();
         var batchOwner = owner;
         var batchDay = Today;
+        ShowWeb = true;
         Signing = true;
         var report = new Progress<(int Done, int Total)>(x =>
         {
@@ -255,6 +271,7 @@ public partial class ShellViewModel
         try
         {
             await operations.SignAsync(batchOwner, list, batchDay, report, token, SaveDetailsAsync);
+            if (!LoggedIn || batchOwner != owner) return;
             var left = list.Where(f => journal.Find(batchOwner, TaskJournal.SignKey(f.Name, batchDay))?.Done != true)
                 .Select(f => f.Name).ToArray();
             if (left.Length == 0) Inform("本次签到已全部确认。");
@@ -266,6 +283,15 @@ public partial class ShellViewModel
             }
         }
         finally { Signing = false; PauseTitle = CanResume ? "继续" : "暂停"; UpdateCounts(); }
+    }
+
+    private void RollDay()
+    {
+        displayed = Today;
+        OnPropertyChanged(nameof(Caption));
+        triedFollowed = false;
+        DiscardPlan();
+        ShowCache(Forums.Where(f => f.Selected).Select(f => f.Name).ToHashSet(StringComparer.OrdinalIgnoreCase));
     }
 
     private void DiscardPlan()
@@ -280,7 +306,7 @@ public partial class ShellViewModel
         if (!Signing && !readingDetails)
         {
             if (remainingPlan is not { } plan || !CanBrowse) return;
-            if (plan.Date != Today) { DiscardPlan(); Inform("任务已跨日，请重新同步并选择。"); return; }
+            if (plan.Date != Today) { RollDay(); Inform("任务已跨日，请重新选择签到范围。"); return; }
             if (plan.Owner != owner || needsReview)
             {
                 Inform("请先在账号管理中处理异常并重新检测原账号。");

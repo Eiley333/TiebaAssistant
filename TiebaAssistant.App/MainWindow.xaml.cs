@@ -7,6 +7,8 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         DataContext = vm;
+        PreviewMouseDown += (_, _) => vm.DeferSync();
+        PreviewKeyDown += (_, _) => vm.DeferSync();
         vm.SettingsChanged += ApplyTray;
         ApplyTray();
     }

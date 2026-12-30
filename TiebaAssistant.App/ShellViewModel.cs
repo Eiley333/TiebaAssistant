@@ -47,13 +47,13 @@ public partial class ShellViewModel(JsonStore store, ITiebaService site, TaskJou
 
     public async Task InitializeAsync()
     {
+        await store.MigrateAsync(lifetime.Token);
         settings = await store.ReadAsync("config", new Settings(), lifetime.Token);
         if (!settings.IsValid) throw new InvalidDataException();
         ApplyTheme(settings.Dark);
         await store.WriteAsync("config", settings, lifetime.Token);
         await store.PruneLogsAsync(settings.LogDays, lifetime.Token);
-        await LoadForumsAsync(lifetime.Token);
-        await LoadTargetsAsync(lifetime.Token);
+        ConfigureForums();
         Configure();
         Inform("贴吧助手已启动，请在账号管理中确认登录状态。");
     }

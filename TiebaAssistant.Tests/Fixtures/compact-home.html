@@ -1,0 +1,24 @@
+<!doctype html>
+<style>
+ .left-bar { display: none; }
+ @media (max-width: 1199px) {
+    .left-bar { display: inline-block; }
+    .left-nav-wrapper { display: none; }
+ }
+</style>
+<div class="top-nav-bar">
+ <img class="left-bar" width="24" height="24" alt="菜单">
+ <div class="user-or-login"><img class="user-avatar" width="30" height="30" alt="头像"></div>
+</div>
+<div class="left-nav-wrapper" hidden>
+ <div class="main"><a class="menu-item" href="/home/main?id=hidden">我的</a></div>
+</div>
+<div class="left-nav-wrapper">
+ <div class="main"><a class="menu-item" href="/home/main?id=fixture">我的</a></div>
+ <div class="list-container-wrapper-nav">
+  <div class="list-title">我关注的吧</div>
+  <div class="list-wrapper">
+   <div class="list-item"><a class="forum-card-wrapper" href="/f?kw=甲">甲吧</a></div>
+  </div>
+ </div>
+</div>

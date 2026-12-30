@@ -4,7 +4,7 @@ using TiebaAssistant.Core;
 
 namespace TiebaAssistant.Infrastructure;
 
-public sealed class JsonStore(string directory) : IStore
+public sealed partial class JsonStore(string directory) : IStore
 {
     private readonly SemaphoreSlim gate = new(1);
     private static readonly JsonSerializerOptions Options = new()
@@ -17,7 +17,7 @@ public sealed class JsonStore(string directory) : IStore
     public string Profile => Path.Combine(directory, "browser-profile");
     public string Logs => Path.Combine(directory, "logs");
 
-    private string PathFor(string file) => file is "config" or "history" or "forums" or "targets" or "targets.legacy"
+    private string PathFor(string file) => file is "config" or "history" or "forums" or "targets" or "targets.legacy" or "schema" or "rollback" or "backup"
         ? Path.Combine(directory, file + ".json") : throw new ArgumentOutOfRangeException(nameof(file));
 
     public async Task<Targets> LoadTargetsAsync(CancellationToken token)
@@ -72,7 +72,8 @@ public sealed class JsonStore(string directory) : IStore
                 await stream.FlushAsync(token);
             }
             token.ThrowIfCancellationRequested();
-            File.Move(temp, path, true);
+            if (file == "forums" && File.Exists(path)) File.Replace(temp, path, path + ".bak");
+            else File.Move(temp, path, true);
         }
         finally
         {

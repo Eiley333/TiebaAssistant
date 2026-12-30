@@ -71,12 +71,14 @@ public partial class ShellViewModel
 
     partial void OnPageChanged(int value)
     {
+        if (value == 1 && backgroundSync) active?.Cancel();
         if (value == 3) TryLoadFollowed();
     }
 
     private void TryLoadFollowed()
     {
         if (Page != 3 || !LoggedIn || !CanBrowse || triedFollowed || needsReview || CanResume ||
+            !settings.AutoSync || Forums.Count != 0 ||
             Token.IsCancellationRequested) return;
         // 登录检测可能还在队列中收尾，使用独立任务名排在它之后。
         var accountKey = owner;
@@ -93,13 +95,8 @@ public partial class ShellViewModel
     }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasPost), nameof(CanUsePost))]
     private PostRow? currentPost;
-    public bool HasPost => CurrentPost != null;
+    public bool HasPost => CurrentPost != null && !Busy;
     public bool CanUsePost => CanBrowse && HasPost;
-
-    private async Task LoadTargetsAsync(CancellationToken token)
-    {
-        targets = await store.LoadTargetsAsync(token);
-    }
 
     private void SwitchTargets()
     {
@@ -134,7 +131,7 @@ public partial class ShellViewModel
         var account = groups.ToDictionary(pair => pair.Key,
             pair => pair.Value.Select(p => p.Snapshot()).ToList());
         targets = new(new(targets.Accounts) { [owner] = account });
-        return store.WriteAsync("targets", targets, token);
+        return store.ForAccount(owner).WriteAsync("targets", targets, token);
     }
 
     private void SetPostResults()
@@ -242,7 +239,12 @@ public partial class ShellViewModel
         var checkOnly = prior?.Uncertain == true || prior?.Done == true;
         if (!preview.Confirm(Account, post, checkOnly)) { Inform("已关闭预览，未提交。"); return; }
         ShowWeb = true;
-        var result = await operations.ReplyAsync(account, post, true, t);
+        var result = await operations.ReplyAsync(account, post, true, t, async (progress, ct) =>
+        {
+            var row = Forums.FirstOrDefault(f => f.Name.Equals(post.Forum, StringComparison.OrdinalIgnoreCase));
+            if (row != null && owner == account)
+                await SaveDetailsAsync(row.Name, new(null, progress.Current, progress.Level, progress.Limit), ct);
+        });
         SetPostResults();
         Inform($"{result.State} · {result.ResultText}");
     });

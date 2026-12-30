@@ -18,7 +18,7 @@ public interface ITiebaService
 {
     Task<AccountInfo> AccountAsync(bool home, CancellationToken token);
     Task LogoutAsync(CancellationToken token);
-    Task<List<Forum>> FollowedAsync(string owner, CancellationToken token);
+    Task<FollowedList> FollowedAsync(string owner, CancellationToken token);
     Task<Observation> InspectSignAsync(string owner, string forum, CancellationToken token);
     Task<bool> SubmitSignAsync(string owner, string forum, CancellationToken token);
     Task<Observation> VerifySignAsync(string owner, string forum, CancellationToken token);
@@ -30,7 +30,12 @@ public interface ITiebaService
     Task<Observation> VerifyReplyAsync(string owner, Post post, CancellationToken token);
 }
 
-public record Observation(bool? Completed, int? Experience = null, int? Level = null);
+public record Observation(bool? Completed, int? Experience = null, int? Level = null, int? Limit = null);
+
+public sealed class FollowedList(IEnumerable<Forum> rows, bool complete) : List<Forum>(rows)
+{
+    public bool Complete { get; } = complete;
+}
 
 public sealed record ForumProgress(int Current, int Limit, int? Level)
 {

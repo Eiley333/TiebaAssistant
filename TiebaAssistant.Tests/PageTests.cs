@@ -82,7 +82,7 @@ public class PageTests
     {
         var html = $"<div class='forum-name'>别的吧</div><section class='ta-forum' data-name='旅行吧' data-level='6' data-progress='经验 176/200' data-sign='{label}'></section>";
         var dom = TiebaService.Parse(new(Travel, html));
-        Assert.Equal(new Observation(expected, 176, 6), TiebaService.SignState(Travel, dom, "旅行"));
+        Assert.Equal(new Observation(expected, 176, 6, 200), TiebaService.SignState(Travel, dom, "旅行"));
         Assert.Throws<SiteException>(() => TiebaService.SignState(TiebaService.ForumUri("别的"), dom, "别的"));
     }
 
@@ -116,6 +116,19 @@ public class PageTests
     [InlineData("https://tieba.baidu.com/p/1/unsafe")]
     [InlineData("https://tieba.baidu.com@localhost/p/123")]
     public void RejectsOtherLocations(string input) => Assert.Null(Operations.CanonicalPost(input));
+
+    [Fact]
+    public async Task ModernSyncReloadsHomeBeforeUsingOldSidebar()
+    {
+        var html = "<body data-ta-profile='fixture'><ul class='follow-forums' data-ta-more='收起'>" +
+            "<li><a href='/f?kw=旅行'>旅行</a></li></ul>";
+        var browser = new FakeBrowser(new Uri(TiebaService.Home, "/f?kw=音乐"), html, html.Replace("旅行", "音乐"));
+        var account = await new TiebaService(browser).AccountAsync(false, default);
+        var rows = await new TiebaService(browser).FollowedAsync(account.Owner, default);
+        Assert.Equal(TiebaService.Home, browser.Location);
+        Assert.Equal("旅行", Assert.Single(rows).Name);
+        Assert.True(rows.Complete);
+    }
 
     private sealed class FakeBrowser(Uri url, string first, string second) : IBrowser
     {

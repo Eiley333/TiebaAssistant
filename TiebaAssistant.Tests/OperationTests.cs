@@ -40,7 +40,7 @@ public sealed class OperationTests : IDisposable
         Assert.Equal(2, history.Entries.Single().ExperienceDelta);
         var restored = new TaskJournal(Store);
         await restored.InitializeAsync(default);
-        await new Operations(fake, restored).SignAsync("A", [new("甲"), new("乙", Signed:true)], Today, null, default);
+        await new Operations(fake, restored).SignAsync("A", [new("甲"), new("乙", Signed:true, LastSignedDate:Today)], Today, null, default);
         Assert.Equal(1, fake.Submitted);
         Assert.Equal(2, restored.Entries.Count);
         Assert.Equal(JobStatus.AlreadyCompleted, restored.Entries[0].Status);
@@ -287,9 +287,144 @@ public sealed class OperationTests : IDisposable
     {
         var store = Store;
         var journal = new TaskJournal(store);
-        var vm = new ShellViewModel(store, fake, journal, new Operations(fake, journal), null!, queue, null!);
+        var vm = new ShellViewModel(store, fake, journal, new Operations(fake, journal), new OfflinePreview(), queue, null!);
         vm.BrowserReady();
         return vm;
+    }
+
+    [Fact]
+    public async Task DailyJobUsesYesterdayListAndRefusesAnotherAccount()
+    {
+        var cache = new ForumCache("A", default, []).Merge([new("旅行", 6, 40, true)], DateTime.Today.AddDays(-1));
+        await Store.ForAccount("A").WriteAsync("forums", cache, default);
+        var vm = CreateShell();
+        await vm.HomeCommand.ExecuteAsync(null);
+        vm.DailyTime = "08:00";
+        vm.LogDays = "14";
+        vm.Scheduled = true;
+        await vm.SaveSettingsCommand.ExecuteAsync(null);
+        fake.Owner = "B";
+        await vm.HomeCommand.ExecuteAsync(null);
+        await vm.RunDailyAsync(default);
+        Assert.Equal(0, fake.Submitted);
+        fake.Owner = "A";
+        await vm.HomeCommand.ExecuteAsync(null);
+        await vm.RunDailyAsync(default);
+        await vm.RunDailyAsync(default);
+        Assert.Equal(1, fake.Submitted);
+        Assert.Empty(fake.ListReads);
+    }
+
+    [Fact]
+    public async Task StaleListRechecksMembershipBeforeAnyClick()
+    {
+        var cache = new ForumCache("A", default, []).Merge([new("旅行"), new("取消关注")], DateTime.Today.AddDays(-8));
+        await Store.ForAccount("A").WriteAsync("forums", cache, default);
+        var vm = CreateShell();
+        await vm.HomeCommand.ExecuteAsync(null);
+        fake.Response = new([new("旅行")], true);
+        await vm.SignAllCommand.ExecuteAsync(null);
+        Assert.Single(fake.ListReads);
+        Assert.Equal(1, fake.Submitted);
+        Assert.Equal("旅行", Assert.Single(vm.Forums).Name);
+    }
+
+    [Fact]
+    public async Task CachedExperienceNeverBecomesReplyBaseline()
+    {
+        var cache = new ForumCache("A", default, []).Merge([new("旅行", 6, 999)], DateTime.Today.AddDays(-1));
+        await Store.ForAccount("A").WriteAsync("forums", cache, default);
+        var vm = CreateShell();
+        await vm.HomeCommand.ExecuteAsync(null);
+        vm.ForumName = "旅行";
+        vm.PostUrl = Sample.Url;
+        await vm.AddPostCommand.ExecuteAsync(null);
+        vm.CurrentPost!.Draft = "测试";
+        fake.Progress = () => new(fake.Submitted == 0 ? 50 : 53, 200, 6);
+        await vm.PreviewCommand.ExecuteAsync(null);
+        var data = await Store.ForAccount("A").ReadAccountAsync("A", default);
+        Assert.Equal(53, Assert.Single(data.Cache.Forums).Experience);
+        Assert.Equal(3, Assert.Single(data.History).ExperienceDelta);
+        Assert.Null(data.Cache.Forums.Single().Signed);
+    }
+
+    private sealed class OfflinePreview : IPreview
+    {
+        public bool Confirm(string account, Post post, bool checkOnly) => true;
+    }
+
+    [Fact]
+    public async Task YesterdayCacheIsReadyWithoutSyncOrDetailPass()
+    {
+        var yesterday = DateTime.Today.AddDays(-1);
+        var cache = new ForumCache("A", default, []).Merge([new("旅行", 6, 40, true)], yesterday);
+        await Store.ForAccount("A").WriteAsync("forums", cache, default);
+        var vm = CreateShell();
+        await vm.HomeCommand.ExecuteAsync(null);
+        Assert.Equal("待核验", Assert.Single(vm.Forums).State);
+        vm.Page = 3;
+        Assert.Single(vm.ForumChoices);
+        Assert.Empty(fake.ListReads);
+        var inspections = 0;
+        fake.Before = _ => { inspections++; return Task.FromResult(new Observation(false, 40, 6, 200)); };
+        fake.After = () => new(true, 42, 6, 200);
+        await vm.SignAllCommand.ExecuteAsync(null);
+        Assert.Equal(1, inspections);
+        Assert.Equal(1, fake.Submitted);
+        Assert.Empty(fake.ListReads);
+        var next = CreateShell();
+        await next.HomeCommand.ExecuteAsync(null);
+        Assert.True(next.Forums[0].Done);
+        Assert.Equal(42, next.Forums[0].Experience);
+        Assert.Equal(200, next.Forums[0].Model.ExperienceLimit);
+        await next.SignAllCommand.ExecuteAsync(null);
+        Assert.Equal(1, fake.Submitted);
+        Assert.Equal(1, inspections);
+        Assert.Empty(fake.ListReads);
+    }
+
+    [Fact]
+    public async Task IncompleteSyncPreservesSelectionsAndPreviouslySavedRows()
+    {
+        var vm = CreateShell();
+        await vm.HomeCommand.ExecuteAsync(null);
+        Assert.Empty(vm.Forums);
+        fake.Before = _ => throw new InvalidOperationException("名单同步不得读取详情");
+        await vm.SyncCommand.ExecuteAsync(null);
+        Assert.Equal(4, vm.Forums.Count);
+        vm.Forums[2].Selected = true;
+        fake.Response = new([new("旅行")], false);
+        await vm.SyncCommand.ExecuteAsync(null);
+        Assert.Equal(4, vm.Forums.Count);
+        Assert.True(vm.Forums[2].Selected);
+        fake.Response = new([new("旅行"), new("新吧")], true);
+        await vm.SyncCommand.ExecuteAsync(null);
+        Assert.Equal(2, vm.Forums.Count);
+        Assert.True(vm.Forums[0].Selected);
+        Assert.Equal(3, (await Store.ForAccount("A").ReadAccountAsync("A", default)).Cache.Forums.Count(f => !f.IsFollowed));
+        fake.MissingList = true;
+        await vm.SyncCommand.ExecuteAsync(null);
+        Assert.Equal(2, vm.Forums.Count);
+        Assert.Equal(0, fake.Submitted);
+    }
+
+    [Fact]
+    public async Task AccountsSwitchWithoutSharingForumsOrHistory()
+    {
+        var vm = CreateShell();
+        await vm.HomeCommand.ExecuteAsync(null);
+        await vm.SyncCommand.ExecuteAsync(null);
+        fake.Owner = "B";
+        await vm.HomeCommand.ExecuteAsync(null);
+        Assert.Empty(vm.Forums);
+        await vm.SyncCommand.ExecuteAsync(null);
+        Assert.Equal("音乐", Assert.Single(vm.Forums).Name);
+        fake.Owner = "A";
+        await vm.HomeCommand.ExecuteAsync(null);
+        Assert.Equal(4, vm.Forums.Count);
+        await vm.LogoutCommand.ExecuteAsync(null);
+        Assert.Empty(vm.History);
+        Assert.Empty(vm.Forums);
     }
 
     [Fact]
@@ -363,7 +498,7 @@ public sealed class OperationTests : IDisposable
         Assert.True(Assert.Single(vm.ForumSuggestions).Saved);
         await vm.RemoveForumCommand.ExecuteAsync(null);
         Assert.Contains(vm.ForumChoices, f => f.Name == "bilibili" && f.Followed && !f.Saved);
-        var saved = await Store.LoadTargetsAsync(default);
+        var saved = await Store.ForAccount("A").LoadTargetsAsync(default);
         Assert.Equal(["自定义"], saved.Accounts["A"].Keys);
         Assert.Equal(0, fake.Submitted);
     }
@@ -405,9 +540,9 @@ public sealed class OperationTests : IDisposable
         await vm.HomeCommand.ExecuteAsync(null);
         vm.ForumName = "旅行";
         Assert.Equal("模拟草稿", vm.Posts.Single(p => p.Url.EndsWith("123")).Draft);
-        var saved = await Store.LoadTargetsAsync(default);
+        var saved = await Store.ForAccount("A").LoadTargetsAsync(default);
         Assert.Equal(2, saved.Accounts["A"]["旅行"].Count);
-        Assert.Empty(Assert.Single(saved.Accounts["B"]["旅行"]).Draft);
+        Assert.Empty(Assert.Single((await Store.ForAccount("B").LoadTargetsAsync(default)).Accounts["B"]["旅行"]).Draft);
         Assert.Equal(0, fake.Submitted);
     }
 
@@ -451,12 +586,13 @@ public sealed class OperationTests : IDisposable
         public Task<AccountInfo> AccountAsync(bool home, CancellationToken token) =>
             Task.FromResult(new AccountInfo(LoginState.Authenticated, "模拟账号", Owner));
         public Task LogoutAsync(CancellationToken token) => Task.CompletedTask;
-        public Task<List<Forum>> FollowedAsync(string owner, CancellationToken token)
+        public FollowedList? Response;
+        public Task<FollowedList> FollowedAsync(string owner, CancellationToken token)
         {
             ListReads.Add(owner);
             if (MissingList) throw new SiteException(Problem.Layout, "未识别关注列表");
-            return Task.FromResult<List<Forum>>(owner == "A"
-                ? [new("我的旅行"), new("旅行日记"), new("旅行"), new("bilibili")] : [new("音乐")]);
+            return Task.FromResult(Response ?? new FollowedList(owner == "A"
+                ? [new("我的旅行"), new("旅行日记"), new("旅行"), new("bilibili")] : [new("音乐")], true));
         }
         public Task<Post> ReadPostAsync(string owner, string forum, string url, CancellationToken token) =>
             Task.FromResult(new Post("模拟标题", url, Forum: forum));

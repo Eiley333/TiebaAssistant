@@ -37,6 +37,8 @@ public sealed partial class BrowserService
           if(headings.length){
             if(headings.length!==1 || ![forum,forum+'吧'].includes(text(headings[0])))return false;
             const header=headings[0].closest('.head-container');
+            if(all('.forum-operate button,.forum-operate [role=button],.forum-operate .operate-btn')
+               .some(e=>header.contains(e) && /^\+?关注$/.test(text(e).replace(/\s/g,''))))return false;
             const signs=all('.forum-operate .follow-sign').filter(b=>header.contains(b));
             if(signs.length!==1 || text(signs[0])!=='签到' ||
                signs[0].closest('[disabled],[aria-disabled=true],.disabled'))return false;
