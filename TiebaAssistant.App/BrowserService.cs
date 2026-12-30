@@ -102,7 +102,8 @@ public sealed partial class BrowserService(JsonStore store) : IBrowser
             var thread = Operations.CanonicalPost(location.AbsoluteUri) != null;
             if (location == TiebaService.Home || location.AbsolutePath == "/f" || thread)
             {
-                for (var attempt = 0; attempt < (thread ? 40 : 10) && !completed.Task.IsCompleted; attempt++)
+                var attempts = thread ? 40 : location.AbsolutePath == "/f" ? 24 : 10;
+                for (var attempt = 0; attempt < attempts && !completed.Task.IsCompleted; attempt++)
                 {
                     await Task.WhenAny(completed.Task, Task.Delay(500, token));
                     token.ThrowIfCancellationRequested();

@@ -96,6 +96,7 @@ public sealed class WebViewTests
                 fixtures["/f"] = PageTests.Html("modern-forum");
                 var before = await site.InspectSignAsync(modern.Owner, "旅行", token);
                 Assert.Equal(new Observation(false, 40, 6), before);
+                Assert.Equal(new ForumProgress(40, 200, 6), await site.ReadForumProgressAsync(modern.Owner, "旅行", token));
                 Assert.False(await browser.ClickSignAsync(modern.Display, "旅行", "other", token));
                 Assert.False(await browser.ClickSignAsync(modern.Display, "其他", "fixture", token));
                 Assert.True(await site.SubmitSignAsync(modern.Owner, "旅行", token));
@@ -114,6 +115,18 @@ public sealed class WebViewTests
                 Assert.True(await site.SubmitReplyAsync(modern.Owner, bound, token));
                 Assert.True((await site.VerifyReplyAsync(modern.Owner, bound, token)).Completed);
                 Assert.False(await site.SubmitReplyAsync(modern.Owner, bound, token));
+                // 真实提交只能由用户确认。此处所有 URL 均被本地 fixtures 拦截。
+                var reads = 0;
+                view.CoreWebView2.WebResourceRequested += (_, e) =>
+                {
+                    if (new Uri(e.Request.Uri).AbsolutePath == "/f" && ++reads == 1)
+                        fixtures["/f"] = fixtures["/f"].Replace("42/200", "45/200");
+                };
+                var result = await new Operations(site, new TaskJournal(store)).ReplyAsync(modern.Owner,
+                    bound with { Draft = "本地经验验证" }, true, token);
+                Assert.Equal(JobStatus.Success, result.Status);
+                Assert.Equal(3, result.ExperienceDelta);
+                Assert.Equal(2, reads);
                 await browser.NavigateAsync(new(TiebaService.Home, "/verify"), token);
                 Assert.Equal(LoginState.Challenge, (await site.AccountAsync(false, token)).State);
                 await view.CoreWebView2.ExecuteScriptAsync("localStorage.setItem('fixture','ok')");

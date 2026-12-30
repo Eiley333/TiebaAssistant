@@ -65,6 +65,8 @@ public record Entry(string Owner, DateOnly Date, string Key, string Activity, st
     public string State => Status.Chinese();
     public string Time => At.ToString("MM-dd HH:mm:ss");
     public string Gain => ExperienceDelta?.ToString("+0;-0;0") ?? "未知";
+    public string ResultText => Activity == "回复" && Status == JobStatus.Success
+        ? $"{Note}　经验变化 {Gain}" : Note;
 }
 
 public interface IStore

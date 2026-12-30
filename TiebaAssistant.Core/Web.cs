@@ -23,6 +23,7 @@ public interface ITiebaService
     Task<bool> SubmitSignAsync(string owner, string forum, CancellationToken token);
     Task<Observation> VerifySignAsync(string owner, string forum, CancellationToken token);
     Task<Post> ReadPostAsync(string owner, string forum, string url, CancellationToken token);
+    Task<ForumProgress?> ReadForumProgressAsync(string owner, string forum, CancellationToken token);
     Task OpenAsync(string url, CancellationToken token);
     Task<Observation> InspectReplyAsync(string owner, Post post, CancellationToken token);
     Task<bool> SubmitReplyAsync(string owner, Post post, CancellationToken token);
@@ -30,3 +31,10 @@ public interface ITiebaService
 }
 
 public record Observation(bool? Completed, int? Experience = null, int? Level = null);
+
+public sealed record ForumProgress(int Current, int Limit, int? Level)
+{
+    public int? ChangeFrom(ForumProgress before) =>
+        Limit == before.Limit && Level == before.Level && Current >= before.Current
+            ? Current - before.Current : null;
+}

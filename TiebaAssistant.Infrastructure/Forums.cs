@@ -142,19 +142,57 @@ public sealed partial class TiebaService
         throw new SiteException(Problem.Layout, "关注列表页数超出范围，请人工检查。");
     }
 
-    public static Observation SignState(Uri url, IDocument dom, string name)
+    private static IElement? ForumPanel(Uri url, IDocument dom, string name)
     {
         var modern = dom.QuerySelector(".ta-forum");
         var label = modern != null ? modern.GetAttribute("data-name") :
             Text(dom.QuerySelector(".card_title_fname,.forum_name,.forum-header h1") ?? dom.QuerySelector(".forum-name"));
-        if (url.AbsolutePath != "/f" || !string.Equals(HttpUtility.ParseQueryString(url.Query)["kw"], name, StringComparison.OrdinalIgnoreCase)
-            || !(label == name || label == name + "吧"))
+        if (!IsTieba(url) || url.AbsolutePath != "/f" || !string.Equals(HttpUtility.ParseQueryString(url.Query)["kw"], name, StringComparison.OrdinalIgnoreCase)
+            || !(string.Equals(label, name, StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(label, name + "吧", StringComparison.OrdinalIgnoreCase)))
             throw new SiteException(Problem.Layout, "无法核对贴吧名称，请人工检查。");
+        return modern;
+    }
+
+    private static ForumProgress? ProgressOf(IElement panel)
+    {
+        var match = Regex.Match(panel.GetAttribute("data-progress") ?? "",
+            @"^经验\s*[:：]?\s*(\d+)\s*/\s*(\d+)\s*$", RegexOptions.None, TimeSpan.FromMilliseconds(100));
+        if (!match.Success || !int.TryParse(match.Groups[1].Value, out var current) ||
+            !int.TryParse(match.Groups[2].Value, out var limit) || limit <= 0 || current > limit) return null;
+        return new(current, limit, Number(panel.GetAttribute("data-level") ?? "", @"^(\d{1,2})$"));
+    }
+
+    public async Task<ForumProgress?> ReadForumProgressAsync(string owner, string forum, CancellationToken token)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(TimeSpan.FromSeconds(12));
+        try
+        {
+            await browser.NavigateAsync(ForumUri(forum), limit.Token);
+            for (var i = 0; ; i++)
+            {
+                var (uri, dom, _) = await CurrentAsync(owner, limit.Token);
+                var panel = ForumPanel(uri, dom, forum);
+                if (panel == null) return null;
+                var progress = ProgressOf(panel);
+                if (progress != null || i == 3) return progress;
+                await Task.Delay(400, limit.Token);
+            }
+        }
+        catch (OperationCanceledException ex) when (limit.IsCancellationRequested && !token.IsCancellationRequested)
+        {
+            throw new TimeoutException("读取本人经验超时。", ex);
+        }
+    }
+
+    public static Observation SignState(Uri url, IDocument dom, string name)
+    {
+        var modern = ForumPanel(url, dom, name);
         if (modern != null)
         {
             var level = Number(modern.GetAttribute("data-level") ?? "", @"^(\d{1,2})$");
-            var current = Number(modern.GetAttribute("data-progress") ?? "",
-                @"^经验\s*[:：]?\s*(\d+)\s*/\s*\d+\s*$");
+            var current = ProgressOf(modern)?.Current;
             bool? signed = modern.GetAttribute("data-sign") switch
             {
                 "已签到" or "已签" or "今日已签到" or "今日已签" => true,

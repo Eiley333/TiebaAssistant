@@ -140,6 +140,122 @@ public sealed class OperationTests : IDisposable
     }
 
     [Fact]
+    public async Task ReplyUsesFreshForumProgressAndPersistsOnlyConfirmedGain()
+    {
+        var history = new TaskJournal(Store);
+        var service = new Operations(fake, history);
+        var post = Sample with { Forum = "旅行" };
+        fake.Before = _ => Task.FromResult(new Observation(false));
+        fake.After = () => new(true);
+        var samples = new Queue<int>([40, 40, 43]);
+        fake.Progress = () => new(samples.Dequeue(), 200, 6);
+        var result = await service.ReplyAsync("A", post, true, default);
+        Assert.Equal(JobStatus.Success, result.Status);
+        Assert.Equal(3, result.ExperienceDelta);
+        Assert.Contains("经验变化 +3", result.ResultText);
+        Assert.Empty(samples);
+        var restored = new TaskJournal(Store);
+        await restored.InitializeAsync(default);
+        Assert.Equal(result, await new Operations(fake, restored).ReplyAsync("A", post, true, default));
+        Assert.Equal(1, fake.Submitted);
+    }
+
+    [Theory]
+    [InlineData(40, 200, 6, 0)]
+    [InlineData(41, 200, 6, 1)]
+    [InlineData(10, 200, 6, null)]
+    [InlineData(60, 300, 6, null)]
+    [InlineData(60, 200, 7, null)]
+    public void OnlyComparableProgressYieldsGain(int current, int limit, int level, int? expected)
+    {
+        Assert.Equal(expected, new ForumProgress(current, limit, level).ChangeFrom(new(40, 200, 6)));
+    }
+
+    [Fact]
+    public async Task ProgressTimeoutStillRequiresThreadConfirmationAndNeverFabricatesGain()
+    {
+        fake.Before = _ => Task.FromResult(new Observation(false));
+        fake.After = () => new(true);
+        fake.Progress = () => throw new TimeoutException();
+        var service = new Operations(fake, new TaskJournal(Store));
+        var result = await service.ReplyAsync("A", Sample with { Forum = "旅行" }, true, default);
+        Assert.Equal(JobStatus.Success, result.Status);
+        Assert.Null(result.ExperienceDelta);
+        Assert.Contains("超时", result.Note);
+        Assert.Contains("经验变化 未知", result.ResultText);
+        Assert.Equal(1, fake.Submitted);
+    }
+
+    [Theory]
+    [InlineData(Problem.Login, JobStatus.LoginExpired)]
+    [InlineData(Problem.Restricted, JobStatus.ManualInterventionRequired)]
+    [InlineData(Problem.Layout, JobStatus.ManualInterventionRequired)]
+    public async Task BlockedBeforeProgressReadPreventsReply(Problem problem, JobStatus status)
+    {
+        fake.Progress = () => throw new SiteException(problem, "无法核实");
+        var service = new Operations(fake, new TaskJournal(Store));
+        var result = await service.ReplyAsync("A", Sample with { Forum = "旅行" }, true, default);
+        Assert.Equal(status, result.Status);
+        Assert.Equal(0, fake.Submitted);
+    }
+
+    [Fact]
+    public async Task CancellationDuringFinalMeasurementPreservesConfirmedReply()
+    {
+        var history = new TaskJournal(Store);
+        var service = new Operations(fake, history);
+        using var cts = new CancellationTokenSource();
+        fake.Progress = () =>
+        {
+            if (fake.Submitted == 0) return new(40, 200, 6);
+            Assert.True(Assert.Single(history.Entries).Done);
+            cts.Cancel();
+            throw new OperationCanceledException(cts.Token);
+        };
+        var result = await service.ReplyAsync("A", Sample with { Forum = "旅行" }, true, cts.Token);
+        Assert.True(cts.IsCancellationRequested);
+        Assert.Equal(JobStatus.Success, result.Status);
+        Assert.Null(result.ExperienceDelta);
+        Assert.Contains("取消", result.Note);
+        Assert.Equal(result, Assert.Single(history.Entries));
+    }
+
+    [Fact]
+    public async Task UnknownReplyOnlyChecksExistingEvidenceWithoutReadingNewBaseline()
+    {
+        var history = new TaskJournal(Store);
+        var service = new Operations(fake, history);
+        var post = Sample with { Forum = "旅行" };
+        var reads = 0;
+        fake.Progress = () => { reads++; return new(40, 200, 6); };
+        fake.After = () => new(null);
+        Assert.True((await service.ReplyAsync("A", post, true, default)).Uncertain);
+        fake.Before = _ => Task.FromResult(new Observation(true));
+        var result = await service.ReplyAsync("A", post, true, default);
+        Assert.Equal(JobStatus.AlreadyCompleted, result.Status);
+        Assert.Null(result.ExperienceDelta);
+        Assert.Equal(1, reads);
+        Assert.Equal(1, fake.Submitted);
+    }
+
+    [Fact]
+    public async Task MissingPostReplyProgressDoesNotMakeConfirmedReplyRetryable()
+    {
+        var history = new TaskJournal(Store);
+        var service = new Operations(fake, history);
+        var post = Sample with { Forum = "旅行" };
+        fake.Progress = () => fake.Submitted == 0 ? new(40, 200, 6)
+            : throw new SiteException(Problem.Restricted, "需要验证");
+        var result = await service.ReplyAsync("A", post, true, default);
+        Assert.True(result.Done);
+        Assert.Null(result.ExperienceDelta);
+        Assert.Equal(Problem.Restricted, result.Problem);
+        Assert.False(result.Uncertain);
+        Assert.Equal(result, await service.ReplyAsync("A", post, true, default));
+        Assert.Equal(1, fake.Submitted);
+    }
+
+    [Fact]
     public async Task ExpiredAfterSendCannotResubmit()
     {
         fake.After = () => throw new SiteException(Problem.Login, "会话过期");
@@ -314,6 +430,13 @@ public sealed class OperationTests : IDisposable
     private sealed class FakeSite : ITiebaService
     {
         public int Submitted;
+        public Func<ForumProgress?> Progress = () => null;
+        public Task<ForumProgress?> ReadForumProgressAsync(string owner, string forum, CancellationToken token)
+        {
+            Assert.Equal("A", owner);
+            Assert.Equal("旅行", forum);
+            return Task.FromResult(Progress());
+        }
         public Func<CancellationToken, Task<Observation>> Before = _ => Task.FromResult(new Observation(false, 8));
         public Func<Observation> After = () => new(true, 10);
         public Task<Observation> InspectSignAsync(string owner, string forum, CancellationToken token) => Before(token);

@@ -69,7 +69,7 @@ public sealed partial class Operations(ITiebaService site, TaskJournal journal)
 
     private async Task<Entry> ExecuteAsync(Entry entry, Entry? prior,
         Func<CancellationToken,Task<Observation>> inspect, Func<CancellationToken,Task<bool>> submit,
-        Func<CancellationToken,Task<Observation>> verify, CancellationToken token)
+        Func<CancellationToken,Task<Observation>> verify, CancellationToken token, Func<string>? successNote = null)
     {
         bool uncertain = prior?.Uncertain == true || prior?.Status == JobStatus.UnknownResult;
         async Task<Entry> Save(JobStatus status, string note, Problem problem = Problem.None, int? delta = null)
@@ -107,7 +107,8 @@ public sealed partial class Operations(ITiebaService site, TaskJournal journal)
             var after = await verify(token);
             if (after.Completed != true) return await Save(JobStatus.UnknownResult, "未发现完成证据，请人工核实");
             uncertain = false;
-            return await Save(JobStatus.Success, "网页已确认完成", delta: after.Experience - before.Experience);
+            return await Save(JobStatus.Success, successNote?.Invoke() ?? "网页已确认完成",
+                delta: after.Experience - before.Experience);
         }
         catch (Exception error)
         {

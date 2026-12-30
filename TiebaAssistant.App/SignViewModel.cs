@@ -74,10 +74,10 @@ public partial class ShellViewModel
             VisibleForums.Refresh();
             UpdateCounts();
         }
-        if (entry.Status == JobStatus.LoginExpired) SetAccount(new(LoginState.LoggedOut));
+        if (entry.Problem == Problem.Login || entry.Status == JobStatus.LoginExpired) SetAccount(new(LoginState.LoggedOut));
         if (entry.Problem == Problem.Restricted) SetAccount(new(LoginState.Challenge));
         if (entry.Status == JobStatus.ManualInterventionRequired) needsReview = true;
-        Inform($"{entry.Activity} · {entry.State}　{entry.Note}");
+        Inform($"{entry.Activity} · {entry.State}　{entry.ResultText}");
         TaskChanged(entry);
     }
     partial void TaskChanged(Entry entry);

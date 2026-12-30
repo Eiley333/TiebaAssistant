@@ -143,7 +143,7 @@ public partial class ShellViewModel
         {
             var e = journal.Entries.FirstOrDefault(x => x.Activity == "回复" && x.Owner == owner && x.Target == p.Url);
             p.State = e?.State ?? "未发送";
-            p.Result = e == null ? "尚无回复记录" : $"{e.Time}　{e.Note}　经验变化 {e.Gain}";
+            p.Result = e == null ? "尚无回复记录" : $"{e.Time}　{e.ResultText}";
         }
     }
     [RelayCommand] private Task AddForum() => Guard(async t =>
@@ -244,6 +244,6 @@ public partial class ShellViewModel
         ShowWeb = true;
         var result = await operations.ReplyAsync(account, post, true, t);
         SetPostResults();
-        Inform($"{result.State} · {result.Note}");
+        Inform($"{result.State} · {result.ResultText}");
     });
 }
