@@ -15,6 +15,7 @@ public record Update(string Time, string Text);
 public partial class ShellViewModel(JsonStore store, ITiebaService site, TaskJournal journal, Operations operations,
     IPreview preview, TaskSchedulerService scheduler, IStartup startupService) : ObservableObject
 {
+    public string VersionLabel => $"v{typeof(ShellViewModel).Assembly.GetName().Version!.ToString(2)}";
     public Section[] Navigation { get; } =
     [
         new("\uE80F", "运行概览", DateTime.Today.ToString("yyyy 年 M 月 d 日  dddd", new System.Globalization.CultureInfo("zh-CN"))),

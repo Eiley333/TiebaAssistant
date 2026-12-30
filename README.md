@@ -6,7 +6,7 @@ Windows x64 桌面应用。用独立的 WebView2 浏览器访问百度官方网�
 
 ## 下载与使用
 
-本次缓存修订请使用本地 dist 目录中的程序或从当前源码构建。旧版 v1.0.0 可从 [GitHub Releases](https://github.com/Eiley333/TiebaAssistant/releases) 下载。发布页提供对应版本的 SHA-256 校验值。
+下载 [v1.1 单文件 EXE](https://github.com/Eiley333/TiebaAssistant/releases/download/v1.1/TiebaAssistant.exe)。升级时先彻底退出旧版，再替换 EXE。请保留本地数据目录。版本说明和 SHA-256 校验值见 [GitHub Releases](https://github.com/Eiley333/TiebaAssistant/releases)。
 
 ### 打开软件
 
