@@ -3,6 +3,9 @@
  xmlns:local="clr-namespace:TiebaAssistant.App"
  Title="贴吧助手" FontFamily="Microsoft YaHei UI" FontSize="14" Language="zh-CN"
  Background="{DynamicResource Canvas}" Foreground="{DynamicResource Ink}" Width="1140" Height="768" MinWidth="970" MinHeight="650" WindowStartupLocation="CenterScreen" UseLayoutRounding="True">
+ <WindowChrome.WindowChrome>
+  <WindowChrome CaptionHeight="74" ResizeBorderThickness="6" GlassFrameThickness="1" CornerRadius="8" UseAeroCaptionButtons="False"/>
+ </WindowChrome.WindowChrome>
  <Window.Resources>
   <local:BindingProxy x:Key="WindowProxy" DataContext="{Binding}"/>
   <Style x:Key="CenteredCellText" TargetType="TextBlock" BasedOn="{x:Static DataGridTextColumn.DefaultElementStyle}">
@@ -13,8 +16,17 @@
   </Style>
  </Window.Resources>
  <Grid>
+  <Grid.Style>
+   <Style TargetType="Grid">
+    <Style.Triggers>
+     <DataTrigger Binding="{Binding WindowState,RelativeSource={RelativeSource AncestorType=Window}}" Value="Maximized">
+      <Setter Property="Margin" Value="8"/>
+     </DataTrigger>
+    </Style.Triggers>
+   </Style>
+  </Grid.Style>
   <Grid.ColumnDefinitions><ColumnDefinition Width="198"/><ColumnDefinition/></Grid.ColumnDefinitions>
-  <Border Background="{DynamicResource Surface}" BorderThickness="0,0,1,0" BorderBrush="{DynamicResource Line}" Padding="16,26,16,20">
+  <Border Background="{DynamicResource Surface}" BorderThickness="0,0,1,0" BorderBrush="{DynamicResource Line}" Padding="16,34,16,20">
    <DockPanel>
     <StackPanel Orientation="Horizontal" DockPanel.Dock="Top" Margin="8,0,0,32">
      <Border Background="#2864E8" Width="38" Height="38" CornerRadius="11">
@@ -31,10 +43,12 @@
   <Grid Grid.Column="1" Margin="28,24,28,16">
    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
    <DockPanel Margin="0,0,0,23">
-    <Border DockPanel.Dock="Right" VerticalAlignment="Center" Background="{DynamicResource Surface}" CornerRadius="20" Padding="14,9" MaxWidth="235">
+    <local:WindowButtons DockPanel.Dock="Right" VerticalAlignment="Center"/>
+    <Border DockPanel.Dock="Right" Width="1" Height="22" Background="{DynamicResource Line}" Margin="18,0,12,0"/>
+    <Border DockPanel.Dock="Right" VerticalAlignment="Center" Background="{DynamicResource Surface}" CornerRadius="20" Padding="14,9" MaxWidth="215">
      <StackPanel Orientation="Horizontal"><Ellipse Fill="{Binding Indicator}" Width="8" Height="8" Margin="0,0,9,0"/><TextBlock MaxWidth="180" Text="{Binding Account}" FontSize="13"/></StackPanel>
     </Border>
-    <StackPanel><TextBlock FontWeight="Bold" Text="{Binding Title}" FontSize="26"/><TextBlock Margin="0,6,0,0" Text="{Binding Caption}" Style="{StaticResource Hint}"/></StackPanel>
+    <StackPanel Margin="0,0,12,0"><TextBlock FontWeight="Bold" Text="{Binding Title}" FontSize="26"/><TextBlock Margin="0,6,0,0" Text="{Binding Caption}" TextWrapping="Wrap" Style="{StaticResource Hint}"/></StackPanel>
    </DockPanel>
    <Grid Grid.Row="1">
 <Grid ><Grid.Style><Style TargetType="Grid"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Page}" Value="0"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></Grid.Style><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
@@ -303,5 +317,6 @@
    </Grid>
    <DockPanel Grid.Row="2" Margin="2,13,0,0"><TextBlock Text="&#xE946;" FontFamily="Segoe MDL2 Assets" Foreground="{DynamicResource Muted}" Margin="0,0,9,0"/><TextBlock Text="{Binding Notice}" ToolTip="{Binding Notice}" Style="{StaticResource Hint}" TextWrapping="Wrap" MaxHeight="40"/></DockPanel>
   </Grid>
+  <Border Grid.ColumnSpan="2" Style="{StaticResource WindowOutline}"/>
  </Grid>
 </Window>

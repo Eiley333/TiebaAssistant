@@ -6,6 +6,23 @@
  <SolidColorBrush x:Key="Line" Color="#E2E7F0"/>
  <SolidColorBrush x:Key="Tint" Color="#EAF1FF"/>
  <SolidColorBrush x:Key="Blue" Color="#245FDF"/>
+ <!-- 外部阴影由系统合成。细描边只覆盖窗口边缘，不占用布局或拦截拖动。 -->
+ <Style x:Key="WindowOutline" TargetType="Border">
+  <Setter Property="IsHitTestVisible" Value="False"/>
+  <Setter Property="SnapsToDevicePixels" Value="True"/>
+  <Setter Property="BorderThickness" Value="1"/>
+  <Setter Property="BorderBrush" Value="{DynamicResource Muted}"/>
+  <Setter Property="CornerRadius" Value="8"/>
+  <Setter Property="Opacity" Value="0.42"/>
+  <Style.Triggers>
+   <DataTrigger Binding="{Binding IsActive,RelativeSource={RelativeSource AncestorType=Window}}" Value="False">
+    <Setter Property="Opacity" Value="0.28"/>
+   </DataTrigger>
+   <DataTrigger Binding="{Binding WindowState,RelativeSource={RelativeSource AncestorType=Window}}" Value="Maximized">
+    <Setter Property="Visibility" Value="Collapsed"/>
+   </DataTrigger>
+  </Style.Triggers>
+ </Style>
  <Style TargetType="TextBlock">
   <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
   <Setter Property="VerticalAlignment" Value="Center"/>
