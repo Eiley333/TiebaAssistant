@@ -158,15 +158,32 @@ public sealed partial class TiebaService
 
     public async Task<Observation> VerifyReplyAsync(string owner, Post post, CancellationToken token)
     {
-        for (int i = 0; i < 4; i++)
+        // 有的帖子发布后只收起编辑器，当前页面的楼中楼列表仍保留旧内容。
+        // 先看本页，再重新打开原帖一次。全程沿用提交前持久化的父楼和同文数量。
+        for (int i = 1; i <= 3; i++)
         {
-            await Task.Delay(1500, token);
+            await Task.Delay(600 * i, token);
             var (uri, dom, account) = await CurrentAsync(owner, token);
             var state = ReplyState(uri, dom, account, post);
             if (state.Completed == true) return state;
             if (i == 3 && state.Completed == null)
                 throw new SiteException(Problem.Layout, "无法核对回复区域或原楼层，请检查页面。");
         }
-        return new(null);
+
+        if (post.Route == null) return new(null);
+        var refreshed = await InspectReplyAsync(owner, post, token);
+        if (refreshed.Completed == true) return refreshed;
+
+        // 楼层和楼中楼正文可能分批加载，给已定位的原楼层一次短暂的渲染时间。
+        for (int i = 0; i < 2; i++)
+        {
+            await Task.Delay(1000, token);
+            var (uri, dom, account) = await CurrentAsync(owner, token);
+            refreshed = ReplyState(uri, dom, account, post);
+            if (refreshed.Completed == true) return refreshed;
+        }
+        if (refreshed.Completed == null)
+            throw new SiteException(Problem.Layout, "重新打开原帖后无法核对原楼层，请人工检查。");
+        return new(null, Route: post.Route);
     }
 }

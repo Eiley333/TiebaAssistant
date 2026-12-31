@@ -50,6 +50,7 @@ public sealed class WebViewTests
             ["/compact"] = PageTests.Html("compact-home"),
             ["/verify"] = PageTests.Html("challenge")
         };
+        fixtures["/p/790"] = fixtures["/p/789"];
         var win = new Window { ShowInTaskbar = false, ShowActivated = false, Width = 900, Height = 600, Opacity = 0 };
         win.Show();
         async Task<(WebView2 View, BrowserService Browser)> OpenAsync()
@@ -173,6 +174,17 @@ public sealed class WebViewTests
                 Assert.True((await site.VerifyReplyAsync(modern.Owner, nested, token)).Completed);
                 Assert.Equal("true", await view.CoreWebView2.ExecuteScriptAsync(
                     "document.querySelectorAll('.pb-lzl-item').length===2 && !!document.querySelector('.image-text .reply-input .box')"));
+                var stale = nested with { Url = "https://tieba.baidu.com/p/790", Route = null };
+                var baseline = await site.InspectReplyAsync(modern.Owner, stale, token);
+                Assert.Equal(new ReplyRoute("812", 1), baseline.Route);
+                stale = stale with { Route = baseline.Route };
+                Assert.True(await site.SubmitReplyAsync(modern.Owner, stale, token));
+                Assert.Equal("1", await view.CoreWebView2.ExecuteScriptAsync("document.querySelectorAll('.pb-lzl-item').length"));
+                var reloaded = await site.VerifyReplyAsync(modern.Owner, stale, token);
+                Assert.True(reloaded.Completed);
+                Assert.Equal(baseline.Route, reloaded.Route);
+                Assert.Equal("true", await view.CoreWebView2.ExecuteScriptAsync(
+                    "sessionStorage.sends==='1' && sessionStorage.loads==='2' && document.querySelectorAll('.pb-lzl-item').length===2"));
                 // 后台网页存在未发出的输入时，不能让原生离开对话框锁住宿主。
                 await view.CoreWebView2.ExecuteScriptAsync("window.onbeforeunload=e=>{e.preventDefault();e.returnValue='';}");
                 using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5)))

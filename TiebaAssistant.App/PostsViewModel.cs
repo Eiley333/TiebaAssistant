@@ -28,7 +28,7 @@ public partial class PostRow(Post post) : ObservableObject
     public bool HasPrevious => index > 0;
     public bool HasNext => index + 1 < drafts.Count;
     public string Position => $"第 {index + 1} / {drafts.Count} 条";
-    public string PreviewLabel => Multiple ? "循环预览并确认" : "预览并确认";
+    public Post SelectedDraft() => new(Title, Url, Favorite, Draft, post.Forum);
 
     public void SelectDraft(int position)
     {
@@ -38,7 +38,6 @@ public partial class PostRow(Post post) : ObservableObject
         OnPropertyChanged(nameof(HasPrevious));
         OnPropertyChanged(nameof(HasNext));
         OnPropertyChanged(nameof(Multiple));
-        OnPropertyChanged(nameof(PreviewLabel));
     }
 
     [RelayCommand] private void PreviousDraft() => SelectDraft(index - 1);
@@ -315,7 +314,8 @@ public partial class ShellViewModel
 
     public string[] Modes { get; } = ["仅一轮", "指定次数", "指定时长", "持续循环"];
     public string[] Tiers { get; } = ["普通 · 4 点", "超级会员 · 24 点"];
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasLimit), nameof(Unit), nameof(Amount))]
+    public string PreviewLabel => (ReplyMode)ModeIndex == ReplyMode.Once ? "预览并确认" : "循环预览并确认";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasLimit), nameof(Unit), nameof(Amount), nameof(PreviewLabel))]
     private int modeIndex;
     [ObservableProperty] private int tierIndex;
     private string countText = "3", secondsText = "300";
@@ -341,14 +341,15 @@ public partial class ShellViewModel
         var day = Today;
         var page = Page;
         var revision = row.Revision;
-        var plan = ReplyPlan.Prepare(row.Snapshot());
+        var mode = (ReplyMode)ModeIndex;
+        bool once = mode == ReplyMode.Once;
+        var plan = ReplyPlan.Prepare(once ? row.SelectedDraft() : row.Snapshot());
         if (plan.Error != null)
         {
-            row.SelectDraft(plan.Steps.Count);
-            Inform(plan.Error);
+            if (!once) row.SelectDraft(plan.Steps.Count);
+            Inform(once ? "请填写当前草稿，最多 5000 字。" : plan.Error);
             return;
         }
-        var mode = (ReplyMode)ModeIndex;
         int amount = 0;
         if (!Enum.IsDefined(mode) || HasLimit && (!int.TryParse(Amount, out amount) || amount <= 0 ||
             mode == ReplyMode.Duration && amount > 86400))
@@ -357,7 +358,7 @@ public partial class ShellViewModel
             return;
         }
         var cap = TierIndex == 1 ? 24 : 4;
-        int total = mode switch { ReplyMode.Once => plan.Steps.Count, ReplyMode.Count => amount, _ => 0 };
+        int total = mode switch { ReplyMode.Once => 1, ReplyMode.Count => amount, _ => 0 };
         await SaveTargetsAsync(t);
         using var timer = CancellationTokenSource.CreateLinkedTokenSource(t);
         if (mode == ReplyMode.Duration) timer.CancelAfter(TimeSpan.FromSeconds(amount));
@@ -373,7 +374,8 @@ public partial class ShellViewModel
         async Task RunRepliesAsync(CancellationToken token)
         {
             bool StillCurrent() => LoggedIn && owner == account && CurrentPost == row && Posts.Contains(row)
-                && row.Revision == revision && Today == day && Page == page;
+                && row.Revision == revision && Today == day && Page == page
+                && (!once || row.Draft.Trim() == plan.Steps[0].Post.Draft);
             var blocked = new HashSet<string>();
             int index = 0, attempts = 0, skipped = 0;
             string? previous = null;
@@ -381,26 +383,22 @@ public partial class ShellViewModel
             {
                 token.ThrowIfCancellationRequested();
                 if (!StillCurrent()) { Inform("账号、页面、日期或草稿已变化，已停止。"); return; }
-                if (GainToday >= cap)
-                {
-                    Inform($"本吧今日观测增量已达 {cap} 点，已停止。实际经验以贴吧为准。");
-                    return;
-                }
                 if (index == plan.Steps.Count)
                 {
-                    if (mode == ReplyMode.Once) break;
                     if (plan.Steps.All(s => blocked.Contains(s.Key)))
                     { Inform("剩余内容均待核实，未重复提交。"); return; }
                     index = 0;
                 }
                 var step = plan.Steps[index++];
-                bool fresh = mode != ReplyMode.Once;
+                if (blocked.Contains(step.Key)) { skipped++; continue; }
                 bool checkOnly = journal.PendingReply(account, step.Key) != null;
-                if (blocked.Contains(step.Key) || (!fresh && !checkOnly && journal.Find(account, step.OnceKey)?.Done == true))
-                { skipped++; continue; }
-
-                row.SelectDraft(index - 1);
-                int number = fresh ? attempts + 1 : index;
+                if (!checkOnly && GainToday >= cap)
+                {
+                    Inform($"本吧今日观测增量已达 {cap} 点，已停止。实际经验以贴吧为准。");
+                    return;
+                }
+                if (!once) row.SelectDraft(index - 1);
+                int number = attempts + 1;
                 var progressText = total == 0 ? $"第 {number} 条" : $"第 {number} / {total} 条";
                 Notice = $"{progressText} · 等待逐条确认";
                 var accepted = preview.Confirm(Account, step.Post, checkOnly, number, total, previous, token);
@@ -414,19 +412,20 @@ public partial class ShellViewModel
                     var forum = Forums.FirstOrDefault(f => f.Name.Equals(step.Post.Forum, StringComparison.OrdinalIgnoreCase));
                     if (forum != null && owner == account)
                         await SaveDetailsAsync(forum.Name, new(null, progress.Current, progress.Level, progress.Limit), ct);
-                }, fresh, step.Occurrence, finishToken: t);
+                }, fresh: true, finishToken: t,
+                    verifying: () => Notice = $"{progressText} · 正在核对新增回复，必要时会重新读取原帖，不会重发。");
                 if (owner != account) return;
                 SetPostResults();
                 previous = $"{progressText} · {result.State} · {result.ResultText}";
                 token.ThrowIfCancellationRequested();
+                if (once) { Inform(previous); return; }
                 if (!checkOnly) attempts++;
                 if (result.Status == JobStatus.UnknownResult && result.Problem == Problem.None)
                     blocked.Add(step.Key);
                 else if (!result.Done || result.Problem is not (Problem.None or Problem.Network or Problem.Timeout))
                 { Inform(previous); return; }
             }
-            Inform(previous == null ? "全部草稿均已完成，本次未重复提交。" :
-                $"{previous}。本轮处理 {attempts} 条，跳过 {skipped} 条，详情见任务记录。");
+            Inform($"{previous}。本轮处理 {attempts} 条，跳过 {skipped} 条，详情见任务记录。");
         }
     });
 }

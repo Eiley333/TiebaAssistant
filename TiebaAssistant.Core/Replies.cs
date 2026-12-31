@@ -11,8 +11,8 @@ public sealed partial class Operations
     }
 
     public async Task<Entry> ReplyAsync(string owner, Post post, bool confirmed, CancellationToken token,
-        Func<ForumProgress, CancellationToken, Task>? observed = null, bool fresh = false, int occurrence = 0,
-        CancellationToken? finishToken = null)
+        Func<ForumProgress, CancellationToken, Task>? observed = null, bool fresh = false,
+        CancellationToken? finishToken = null, Action? verifying = null)
     {
         if (string.IsNullOrWhiteSpace(owner)) throw new SiteException(Problem.Login, "请先登录。");
         if (!confirmed || post.AdditionalDrafts is { Length: > 0 } ||
@@ -23,10 +23,10 @@ public sealed partial class Operations
         {
             var baseKey = TaskJournal.ReplyKey(post.Url, post.Draft);
             var pending = journal.PendingReply(owner, baseKey);
-            var key = fresh ? $"{baseKey}/{Guid.NewGuid():N}" : occurrence > 0 ? $"{baseKey}/{occurrence}" : baseKey;
+            var key = fresh ? $"{baseKey}/{Guid.NewGuid():N}" : baseKey;
             var prior = pending ?? journal.Find(owner, key);
             if (prior?.Done == true) return prior;
-            post = post with { Route = pending?.Route, Fresh = pending == null && (fresh || occurrence > 0) };
+            post = post with { Route = pending?.Route, Fresh = pending == null && fresh };
             // 已经在本帖核实过本人楼层时，列表加载不完整不能使后续回复改发到主帖。
             bool knownFloor = pending == null && journal.Entries.Any(e => e.Owner == owner && e.Target == post.Url &&
                 e.Activity == "回复" && e.Done && e.Route != null);
@@ -62,7 +62,11 @@ public sealed partial class Operations
             }
             var result = await ExecuteAsync(entry, prior, Inspect,
                 t => site.SubmitReplyAsync(owner, post, t),
-                t => site.VerifyReplyAsync(owner, post, finishToken ?? t), token,
+                t =>
+                {
+                    verifying?.Invoke();
+                    return site.VerifyReplyAsync(owner, post, finishToken ?? t);
+                }, token,
                 () => missingReason == null ? "回复已确认" : $"回复已确认，{missingReason}");
             if (result.Status != JobStatus.Success || baseline == null) return result;
 

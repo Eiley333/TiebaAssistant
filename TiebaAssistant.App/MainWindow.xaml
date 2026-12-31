@@ -188,7 +188,7 @@
    <StackPanel Orientation="Horizontal">
     <TextBlock Text="循环模式" Width="76"/>
     <ComboBox Width="114" VerticalContentAlignment="Center" ItemsSource="{Binding Modes}" SelectedIndex="{Binding ModeIndex}"
-              ToolTip="仅一轮跳过已完成的草稿。其他模式按顺序循环，每条均需确认。优先回复可见的本人楼层。"/>
+              ToolTip="仅一轮每次只发送当前草稿一次。其他模式从第一条开始循环，每条均需确认。"/>
     <StackPanel Orientation="Horizontal" Visibility="{Binding HasLimit,Converter={StaticResource Visible}}">
      <TextBox Width="68" Margin="8,0,5,0" Text="{Binding Amount,UpdateSourceTrigger=PropertyChanged}" TextAlignment="Center"/>
      <TextBlock Text="{Binding Unit}"/>
@@ -256,7 +256,7 @@
      <TextBlock Text="{Binding CurrentPost.Result, FallbackValue=选择左侧的帖子开始编辑,TargetNullValue=选择左侧的帖子开始编辑}" Style="{StaticResource Hint}" Margin="0,8" TextWrapping="Wrap" MaxHeight="58" ToolTip="{Binding CurrentPost.Result}"/>
      <WrapPanel>
       <Button Content="保存草稿" IsEnabled="{Binding HasPost}" Command="{Binding SaveDraftCommand}"/>
-      <Button Content="{Binding CurrentPost.PreviewLabel,FallbackValue=预览并确认}" Style="{StaticResource Primary}" Command="{Binding PreviewCommand}" IsEnabled="{Binding CanUsePost}" Margin="0"/>
+      <Button Content="{Binding PreviewLabel}" Style="{StaticResource Primary}" Command="{Binding PreviewCommand}" IsEnabled="{Binding CanUsePost}" Margin="0"/>
      </WrapPanel>
     </StackPanel>
     <TextBox IsEnabled="{Binding HasPost}" Text="{Binding CurrentPost.Draft,UpdateSourceTrigger=PropertyChanged}" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" MaxLength="5000"/>

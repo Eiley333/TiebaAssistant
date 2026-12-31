@@ -13,7 +13,14 @@
  </div>
 </div>
 <script>
+// 此路径模拟已发布但当前页面列表不变，重新加载并切换倒序才显示新增同文回复。
+const stale=location.pathname==='/p/790';
+if(stale)sessionStorage.loads=Number(sessionStorage.loads||0)+1;
 function latest(button) {
+ if(stale && sessionStorage.sends==='1'){
+   const original=document.querySelector('.pb-lzl-item');
+   setTimeout(()=>original.after(original.cloneNode(true)),300);
+ }
  button.classList.add('sub-tab-item-active');
  document.getElementById('parent').hidden=false;
 }
@@ -30,6 +37,11 @@ function openChild() {
  button.onmousedown=e=>{down=e.target.classList.contains('center')};
  button.onclick=e=>{
    if(button.classList.contains('button-wrapper-disabled') || !down || !e.target.classList.contains('center'))return;
+   if(stale){
+     sessionStorage.sends=Number(sessionStorage.sends||0)+1;
+     box.remove();
+     return;
+   }
    const reply=holder.querySelector('.pb-lzl-item').cloneNode(true);
    reply.querySelector('.pb-rich-text').innerText=field.innerText;
    holder.querySelector('.lzl-wrapper').append(reply);

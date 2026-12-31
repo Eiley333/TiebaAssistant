@@ -107,7 +107,10 @@ public sealed partial class Operations(ITiebaService site, TaskJournal journal)
                 return await Save(JobStatus.ManualInterventionRequired, "未提交，页面或控件已变化", Problem.MissingElement);
             }
             var after = await verify(token);
-            if (after.Completed != true) return await Save(JobStatus.UnknownResult, "未发现完成证据，请人工核实");
+            if (after.Completed != true)
+                return await Save(JobStatus.UnknownResult, entry.Activity == "回复"
+                    ? "未确认新增的本人回复，请查看原帖。再次选择相同内容时只核对，不重发。"
+                    : "未发现完成证据，请人工核实");
             uncertain = false;
             return await Save(JobStatus.Success, successNote?.Invoke() ?? "网页已确认完成",
                 delta: after.Experience - before.Experience);

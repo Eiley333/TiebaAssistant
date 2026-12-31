@@ -62,6 +62,28 @@ public class PageTests
     }
 
     [Fact]
+    public async Task ReloadWithoutNewMatchingChildDoesNotConfirmOrResubmit()
+    {
+        var url = new Uri("https://tieba.baidu.com/p/790");
+        var html = """
+            <body data-ta-profile="fixture" data-ta-title="闲聊" data-ta-forum="旅行">
+            <p class="ta-own-reply" data-floor="812" data-can-reply="yes">原楼层</p>
+            <p class="ta-child" data-parent="812">相同正文</p>
+            <p class="ta-child" data-parent="812">不同正文</p>
+            <p class="ta-child" data-parent="999">相同正文</p>
+            """;
+        var browser = new FakeBrowser(url, html, html);
+        var site = new TiebaService(browser);
+        var account = await site.AccountAsync(false, default);
+        var post = new Post("闲聊", url.AbsoluteUri, Draft: "相同正文", Forum: "旅行")
+            { Route = new("812", 1), Fresh = true };
+        var result = await site.VerifyReplyAsync(account.Owner, post, default);
+        Assert.Null(result.Completed);
+        Assert.Equal(post.Route, result.Route);
+        Assert.Equal(1, browser.Navigations);
+    }
+
+    [Fact]
     public async Task RejectsRepeatedPage()
     {
         var page = Html("auth") + Html("page1");
@@ -150,7 +172,13 @@ public class PageTests
     private sealed class FakeBrowser(Uri url, string first, string second) : IBrowser
     {
         public Uri Location = url;
-        public Task NavigateAsync(Uri location, CancellationToken token) { Location = location; return Task.CompletedTask; }
+        public int Navigations { get; private set; }
+        public Task NavigateAsync(Uri location, CancellationToken token)
+        {
+            Navigations++;
+            Location = location;
+            return Task.CompletedTask;
+        }
         public Task<Document> ReadAsync(CancellationToken token) => Task.FromResult(new Document(Location, Location.Query.Length == 0 ? first : second));
         public Task<bool> ExpandFollowedAsync(CancellationToken token) => Task.FromResult(false);
         public Task ClearAsync(CancellationToken token) => throw new NotSupportedException();

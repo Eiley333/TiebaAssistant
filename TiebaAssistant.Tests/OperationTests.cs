@@ -377,31 +377,82 @@ public sealed class OperationTests : IDisposable
     }
 
     [Fact]
-    public async Task LoopConfirmsEveryDraftAndSkipsCompletedAfterRestart()
+    public async Task OnceConfirmsSelectedDraftEveryTimeAndAfterRestart()
+    {
+        var preview = new OfflinePreview();
+        var vm = await WithDrafts(preview, "第一条", "第二条", "第三条");
+        vm.CurrentPost!.PreviousDraftCommand.Execute(null);
+        fake.Progress = () => new(50 + fake.Submitted, 200, 6);
+        int verified = 0;
+        fake.After = () => { verified++; return new(true); };
+        await vm.PreviewCommand.ExecuteAsync(null);
+        await vm.PreviewCommand.ExecuteAsync(null);
+        Assert.Equal("第二条", vm.CurrentPost.Draft);
+        var restarted = CreateShell(preview);
+        await restarted.HomeCommand.ExecuteAsync(null);
+        restarted.CurrentPost!.NextDraftCommand.Execute(null);
+        await restarted.PreviewCommand.ExecuteAsync(null);
+        Assert.Equal(3, fake.Submitted);
+        Assert.Equal(3, verified);
+        Assert.Equal(3, preview.Calls.Count);
+        Assert.All(preview.Calls, c =>
+        {
+            Assert.False(c.CheckOnly);
+            Assert.Equal("第二条", c.Post.Draft);
+            Assert.Null(c.Post.AdditionalDrafts);
+            Assert.Equal(1, c.Total);
+            Assert.Equal(1, c.Number);
+        });
+        var saved = await Store.ForAccount("A").ReadAccountAsync("A", default);
+        Assert.Equal(3, saved.History.Select(e => e.Key).Distinct().Count());
+        Assert.All(saved.History, e => Assert.Equal(1, e.ExperienceDelta));
+        Assert.Equal(["第二条", "第三条"], saved.Targets.Accounts["A"]["旅行"].Single().AdditionalDrafts ?? []);
+    }
+
+    [Fact]
+    public async Task OnceValidatesOnlySelectedDraftAndLeavesOthersIntact()
+    {
+        var preview = new OfflinePreview();
+        var vm = await WithDrafts(preview, "", "选中的内容");
+        await vm.PreviewCommand.ExecuteAsync(null);
+        vm.CurrentPost!.PreviousDraftCommand.Execute(null);
+        await vm.PreviewCommand.ExecuteAsync(null);
+        Assert.Equal("选中的内容", Assert.Single(preview.Calls).Post.Draft);
+        Assert.Equal(1, fake.Submitted);
+        Assert.Contains("当前草稿", vm.Notice);
+    }
+
+    [Fact]
+    public async Task OnceRecheckCannotSendUntilNextExplicitRun()
+    {
+        var preview = new OfflinePreview();
+        var vm = await WithDrafts(preview, "待核对");
+        fake.After = () => new(null);
+        await vm.PreviewCommand.ExecuteAsync(null);
+        fake.Before = _ => Task.FromResult(new Observation(true));
+        await vm.PreviewCommand.ExecuteAsync(null);
+        Assert.Equal([false, true], preview.Calls.Select(c => c.CheckOnly));
+        Assert.Equal(1, fake.Submitted);
+        fake.Before = _ => Task.FromResult(new Observation(false));
+        fake.After = () => new(true);
+        await vm.PreviewCommand.ExecuteAsync(null);
+        Assert.Equal(2, fake.Submitted);
+        Assert.False(preview.Calls.Last().CheckOnly);
+    }
+
+    [Fact]
+    public async Task CountStopsAtDeclinedDraftAndShowsPreviousGain()
     {
         var preview = new OfflinePreview { Approve = number => number != 2 };
         var vm = await WithDrafts(preview, "第一条", "第二条", "第三条");
+        vm.ModeIndex = (int)ReplyMode.Count;
+        vm.Amount = "3";
         fake.Progress = () => new(50 + fake.Submitted, 200, 6);
         await vm.PreviewCommand.ExecuteAsync(null);
         Assert.Equal(1, fake.Submitted);
         Assert.Equal([1, 2], preview.Calls.Select(c => c.Number));
-        Assert.All(preview.Calls, c => { Assert.Null(c.Post.AdditionalDrafts); Assert.Equal(3, c.Total); });
         Assert.Contains("+1", preview.Calls[1].Previous);
         Assert.Equal("第二条", vm.CurrentPost!.Draft);
-        var next = new OfflinePreview();
-        var restarted = CreateShell(next);
-        await restarted.HomeCommand.ExecuteAsync(null);
-        Assert.Equal("第一条", restarted.CurrentPost!.Draft);
-        await restarted.PreviewCommand.ExecuteAsync(null);
-        Assert.Equal(["第二条", "第三条"], next.Calls.Select(c => c.Post.Draft));
-        Assert.Equal(3, fake.Submitted);
-        await restarted.PreviewCommand.ExecuteAsync(null);
-        Assert.Equal(2, next.Calls.Count);
-        Assert.Equal(3, fake.Submitted);
-        var saved = await Store.ForAccount("A").ReadAccountAsync("A", default);
-        Assert.Equal(3, saved.History.Length);
-        Assert.All(saved.History, e => Assert.Equal(1, e.ExperienceDelta));
-        Assert.Equal(["第二条", "第三条"], saved.Targets.Accounts["A"]["旅行"].Single().AdditionalDrafts ?? []);
     }
 
     [Theory]
@@ -411,6 +462,8 @@ public sealed class OperationTests : IDisposable
     {
         var preview = new OfflinePreview();
         var vm = await WithDrafts(preview, "首条", invalid, "其他内容");
+        vm.ModeIndex = (int)ReplyMode.Count;
+        vm.Amount = "2";
         await vm.PreviewCommand.ExecuteAsync(null);
         Assert.Empty(preview.Calls);
         Assert.Equal(0, fake.Submitted);
@@ -422,12 +475,14 @@ public sealed class OperationTests : IDisposable
     {
         var preview = new OfflinePreview();
         var vm = await WithDrafts(preview, "未核对", "待确认");
+        vm.ModeIndex = (int)ReplyMode.Count;
+        vm.Amount = "2";
         fake.After = () => new(null);
         await vm.PreviewCommand.ExecuteAsync(null);
         await vm.PreviewCommand.ExecuteAsync(null);
         Assert.Equal(2, fake.Submitted);
         Assert.Equal([false, false, true, true], preview.Calls.Select(c => c.CheckOnly));
-        Assert.Equal([1, 2, 1, 2], preview.Calls.Select(c => c.Number));
+        Assert.Equal([1, 2, 1, 1], preview.Calls.Select(c => c.Number));
     }
 
     [Theory]
@@ -438,6 +493,8 @@ public sealed class OperationTests : IDisposable
     {
         var preview = new OfflinePreview();
         var vm = await WithDrafts(preview, "待处理", "不会预览");
+        vm.ModeIndex = (int)ReplyMode.Count;
+        vm.Amount = "2";
         fake.Before = _ => throw new SiteException(problem, "检查未通过");
         await vm.PreviewCommand.ExecuteAsync(null);
         Assert.Single(preview.Calls);
@@ -449,6 +506,8 @@ public sealed class OperationTests : IDisposable
     {
         var preview = new OfflinePreview();
         var vm = await WithDrafts(preview, "第一条", "待核实");
+        vm.ModeIndex = (int)ReplyMode.Count;
+        vm.Amount = "2";
         fake.After = () => new(fake.Submitted == 1 ? true : null);
         await vm.PreviewCommand.ExecuteAsync(null);
         Assert.Equal(2, fake.Submitted);
@@ -466,12 +525,13 @@ public sealed class OperationTests : IDisposable
     }
 
     [Fact]
-    public async Task RepeatedSlotsHaveStableIndependentKeys()
+    public async Task RepeatedSlotsHaveIndependentTasks()
     {
         var preview = new OfflinePreview();
         var vm = await WithDrafts(preview, "相同", "相同");
+        vm.ModeIndex = (int)ReplyMode.Count;
+        vm.Amount = "2";
         fake.After = () => new(true, 8);
-        await vm.PreviewCommand.ExecuteAsync(null);
         await vm.PreviewCommand.ExecuteAsync(null);
         Assert.Equal(2, fake.Submitted);
         Assert.Equal(2, preview.Calls.Count);
@@ -551,6 +611,8 @@ public sealed class OperationTests : IDisposable
     {
         var preview = new OfflinePreview();
         var vm = await WithDrafts(preview, "甲", "乙");
+        vm.ModeIndex = (int)ReplyMode.Count;
+        vm.Amount = "2";
         int reads = 0;
         fake.Progress = () => ++reads % 2 == 0 ? throw new TimeoutException() : new(8, 50, 2);
         await vm.PreviewCommand.ExecuteAsync(null);
@@ -668,6 +730,8 @@ public sealed class OperationTests : IDisposable
     {
         var preview = new OfflinePreview();
         var vm = await WithDrafts(preview, "甲", "乙");
+        vm.ModeIndex = (int)ReplyMode.Count;
+        vm.Amount = "2";
         fake.Before = token =>
         {
             vm.CancelCommand.Execute(null);
