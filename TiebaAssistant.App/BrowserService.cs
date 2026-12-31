@@ -15,6 +15,9 @@ public sealed partial class BrowserService(JsonStore store) : IBrowser
     private Dispatcher UI => view?.Dispatcher ?? throw new SiteException(Problem.Browser, "浏览器尚未就绪。");
     public event Action? Changed;
     private bool navigating;
+    private TaskCompletionSource? navigation;
+    private SiteException? dialogError;
+    public Func<bool>? ConfirmLeave { get; set; }
     private ulong lastNavigation;
     private string? blocked;
     // 在桌面版宽度下显示“我的”和关注列表。WebView2 从后台切回时可能恢复站点缩放。
@@ -37,6 +40,9 @@ public sealed partial class BrowserService(JsonStore store) : IBrowser
         host.SizeChanged += (_, _) => FitPage();
         host.IsVisibleChanged += (_, _) => { if (host.IsVisible) FitPage(); };
         FitPage();
+        // 浏览器在帖子助手页不可见。原生离开确认会锁住宿主窗口，不能等它自行消失。
+        Web.Settings.AreDefaultScriptDialogsEnabled = false;
+        Web.ScriptDialogOpening += HandleDialog;
         Web.Settings.IsPasswordAutosaveEnabled = false;
         Web.Settings.IsGeneralAutofillEnabled = false;
         Web.Settings.IsWebMessageEnabled = false;
@@ -46,6 +52,7 @@ public sealed partial class BrowserService(JsonStore store) : IBrowser
         Web.NavigationStarting += (_, e) =>
         {
             lastNavigation = e.NavigationId;
+            dialogError = null;
             navigating = true;
             blocked = null;
             if (e.Uri != "about:blank" && !Allowed(e.Uri))
@@ -73,6 +80,52 @@ public sealed partial class BrowserService(JsonStore store) : IBrowser
         Web.ProcessFailed += (_, _) => { blocked = "浏览器进程异常，请重新启动软件。"; Changed?.Invoke(); };
     }
 
+    private async void HandleDialog(object? sender, CoreWebView2ScriptDialogOpeningEventArgs args)
+    {
+        var pending = navigation;
+        var leave = args.Kind == CoreWebView2ScriptDialogKind.Beforeunload;
+        var host = view!;
+        var owner = System.Windows.Window.GetWindow(host);
+        var foreground = owner is { IsVisible: true, IsEnabled: true, IsActive: true };
+        var interactive = foreground && host.IsVisible && host.IsEnabled;
+        // 不在 WebView2 回调栈中打开 WPF 模态对话框。取消时立即唤醒导航等待者，
+        // 即使浏览器没有触发 NavigationStarting / NavigationCompleted 也能结束本次任务。
+        try
+        {
+            using var deferral = args.GetDeferral();
+            await Dispatcher.Yield(DispatcherPriority.Normal);
+            if (leave && foreground && owner!.IsEnabled && ConfirmLeave?.Invoke() == true)
+            {
+                if (pending == navigation) args.Accept();
+                return;
+            }
+            if (!leave && interactive && args.Kind is CoreWebView2ScriptDialogKind.Alert or CoreWebView2ScriptDialogKind.Confirm)
+            {
+                var question = args.Kind == CoreWebView2ScriptDialogKind.Confirm;
+                var answer = System.Windows.MessageBox.Show(owner!, args.Message, "网页提示",
+                    question ? System.Windows.MessageBoxButton.YesNo : System.Windows.MessageBoxButton.OK,
+                    System.Windows.MessageBoxImage.Information, question ? System.Windows.MessageBoxResult.No : System.Windows.MessageBoxResult.OK);
+                if (answer == System.Windows.MessageBoxResult.Yes) args.Accept();
+                return;
+            }
+            if (pending != navigation) return;
+            var error = new SiteException(Problem.MissingElement, leave
+                ? "网页有未发送的内容，已保留原页面。请到账号管理检查后再核对。"
+                : "网页弹出提示，已停止，请在账号管理中检查。");
+            if (!leave) dialogError = error;
+            if (pending != null)
+            {
+                navigating = false;
+                pending.TrySetException(error);
+            }
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning("网页提示处理异常 {Type}", ex.GetType().Name);
+            pending?.TrySetException(new SiteException(Problem.Browser, "无法处理网页提示，已停止。"));
+        }
+    }
+
     private static bool Allowed(string link) => Uri.TryCreate(link, UriKind.Absolute, out var u)
         && u.Scheme == "https" && u.UserInfo.Length == 0 && u.IsDefaultPort
         && (u.IdnHost == "baidu.com" || u.IdnHost.EndsWith(".baidu.com", StringComparison.Ordinal));
@@ -97,6 +150,8 @@ public sealed partial class BrowserService(JsonStore store) : IBrowser
             else completed.TrySetResult();
         }
         var core = Web;
+        navigation = completed;
+        dialogError = null;
         core.NavigationStarting += Start;
         core.NavigationCompleted += End;
         try
@@ -140,7 +195,7 @@ public sealed partial class BrowserService(JsonStore store) : IBrowser
                     }
                 }
             }
-            await completed.Task.WaitAsync(TimeSpan.FromSeconds(45), token);
+            await completed.Task.WaitAsync(TimeSpan.FromSeconds(thread ? 8 : 25), token);
             await Task.Delay(750, token);
         }
         catch (Exception ex) when (ex is OperationCanceledException or TimeoutException)
@@ -148,13 +203,14 @@ public sealed partial class BrowserService(JsonStore store) : IBrowser
             core.Stop();
             throw;
         }
-        finally { core.NavigationStarting -= Start; core.NavigationCompleted -= End; }
+        finally { navigation = null; core.NavigationStarting -= Start; core.NavigationCompleted -= End; }
         return true;
     }, token);
 
     public Task<Document> ReadAsync(CancellationToken token) => Dispatch(async () =>
     {
         token.ThrowIfCancellationRequested();
+        if (dialogError != null) throw dialogError;
         if (blocked != null) throw new SiteException(blocked.Contains("连接") ? Problem.Network : Problem.Restricted, blocked);
         if (navigating) throw new SiteException(Problem.Layout, "网页仍在加载，请稍后重新检测。");
         var uri = new Uri(Web.Source);
@@ -312,15 +368,33 @@ public sealed partial class BrowserService(JsonStore store) : IBrowser
               const root='.center-content .image-text .pc-pb-reply-box';
               if(shown(root).length===1 && shown(root+' .reply-input .box').length===1)
                 out.body.setAttribute('data-ta-editor','collapsed');
-              for(const item of shown('.pb-comment-item')){
-                const author=item.querySelector(':scope > .head-line a.name-info-link');
+              const sort=shown('.sub-tab-container .sub-tab-item').filter(e=>e.innerText.trim()==='倒序');
+              if(sort.length===1)out.body.dataset.taSort=sort[0].classList.contains('sub-tab-item-active')?'newest':'other';
+              const floors=shown('.pb-comment-item');
+              out.body.dataset.taCount=String(floors.length);
+              function projectMine(item,kind){
+                const authors=[...item.querySelectorAll(':scope > .head-line a.name-info-link')].filter(visible);
+                const author=authors[0];
                 const body=item.querySelector(':scope > .comment-content > .pb-rich-text');
-                if(!author || !visible(author) || author.origin!==location.origin || author.pathname!=='/home/main' ||
-                   new URL(author.href).searchParams.get('id')!==id || !body || !visible(body))continue;
+                if(authors.length!==1 || author.origin!==location.origin || author.pathname!=='/home/main' ||
+                   new URL(author.href).searchParams.get('id')!==id || !body || !visible(body))return null;
                 const own=out.createElement('p');
-                own.className='ta-own-reply';
+                own.className=kind;
                 own.textContent=body.innerText.trim();
                 out.body.append(own);
+                return own;
+              }
+              for(const item of floors){
+                const own=projectMine(item,'ta-own-reply');
+                if(!own || !/^[1-9]\d*$/.test(item.dataset.id))continue;
+                own.dataset.floor=item.dataset.id;
+                const buttons=[...item.querySelectorAll(':scope > .comment-content > .pc-pb-comments-desc .reply-container')].filter(visible);
+                if(buttons.length===1)own.dataset.canReply='yes';
+                for(const child of item.querySelectorAll('.lzl-wrapper .pb-lzl-item')){
+                  if(!visible(child) || child.closest('.pb-comment-item')!==item)continue;
+                  const mine=projectMine(child,'ta-child');
+                  if(mine)mine.dataset.parent=item.dataset.id;
+                }
               }
               return out.documentElement.outerHTML;
             }

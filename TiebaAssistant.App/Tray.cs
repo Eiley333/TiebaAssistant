@@ -47,10 +47,20 @@ public partial class MainWindow
         closing = true;
         IsEnabled = false;
         await Task.Yield();
-        await Model.StopAsync();
-        icon?.Dispose();
-        Browser.Dispose();
-        finished = true;
-        Close();
+        try
+        {
+            await Model.StopAsync();
+            icon?.Dispose();
+            Browser.Dispose();
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning("窗口退出清理异常 {Type}", ex.GetType().Name);
+        }
+        finally
+        {
+            finished = true;
+            Close();
+        }
     }
 }

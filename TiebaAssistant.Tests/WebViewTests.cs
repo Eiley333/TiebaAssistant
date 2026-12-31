@@ -30,20 +30,21 @@ public sealed class WebViewTests
         }) { IsBackground = true };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        await done.Task.WaitAsync(TimeSpan.FromSeconds(75));
+        await done.Task.WaitAsync(TimeSpan.FromSeconds(95));
     }
 
     // 仅使用空白临时配置。模拟响应拦截全部资源，任何未知路径都在本地返回空页面。
     private static async Task OfflineAsync()
     {
         var store = new JsonStore(Path.Combine(Path.GetTempPath(), "TiebaAssistant.Tests", Guid.NewGuid().ToString()));
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(80));
         var token = limit.Token;
         var fixtures = new Dictionary<string, string>
         {
             ["/"] = PageTests.Html("auth"), ["/f"] = PageTests.Html("auth") + PageTests.Html("forum"),
             ["/p/123"] = PageTests.Html("auth") + PageTests.Html("thread"),
             ["/p/456"] = PageTests.Html("sidebar") + PageTests.Html("modern-thread"),
+            ["/p/789"] = PageTests.Html("sidebar") + PageTests.Html("modern-thread") + PageTests.Html("nested"),
             ["/i/fixture"] = PageTests.Html("auth") + PageTests.Html("page1"),
             ["/sidebar"] = PageTests.Html("sidebar"),
             ["/compact"] = PageTests.Html("compact-home"),
@@ -128,6 +129,9 @@ public sealed class WebViewTests
                 Assert.False(await site.SubmitSignAsync(modern.Owner, "旅行", token));
                 var bound = await site.ReadPostAsync(modern.Owner, "旅行", "https://tieba.baidu.com/p/456", token);
                 Assert.Equal("周末去哪玩", bound.Title);
+                await view.CoreWebView2.ExecuteScriptAsync("history.replaceState(null,'','/p/456?pn=3#floor');window.stillHere=true");
+                Assert.Equal(bound, await site.ReadCurrentPostAsync(modern.Owner, token));
+                Assert.Equal("true", await view.CoreWebView2.ExecuteScriptAsync("window.stillHere && location.hash==='#floor'"));
                 bound = bound with { Draft = "仅供离线测试" };
                 Assert.False((await site.InspectReplyAsync(modern.Owner, bound, token)).Completed);
                 Assert.False(await browser.ClickReplyAsync(modern.Display, bound, token, "different"));
@@ -146,6 +150,40 @@ public sealed class WebViewTests
                 Assert.Equal(JobStatus.Success, result.Status);
                 Assert.Equal(3, result.ExperienceDelta);
                 Assert.Equal(2, reads);
+                // 帖子助手任务运行时账号管理页不可见，WebView2 也禁用人工输入。
+                view.Visibility = Visibility.Hidden;
+                view.IsEnabled = false;
+                var nested = bound with { Url = "https://tieba.baidu.com/p/789" };
+                var once = nested with { Draft = "仅一轮离线验证" };
+                var beforeOnce = await site.InspectReplyAsync(modern.Owner, once, token);
+                Assert.False(beforeOnce.Completed);
+                Assert.Equal(new ReplyRoute("812", 0), beforeOnce.Route);
+                once = once with { Route = beforeOnce.Route };
+                Assert.True(await site.SubmitReplyAsync(modern.Owner, once, token));
+                Assert.True((await site.VerifyReplyAsync(modern.Owner, once, token)).Completed);
+                Assert.False(await site.SubmitReplyAsync(modern.Owner, once, token));
+                nested = nested with { Fresh = true };
+                var initialState = await site.InspectReplyAsync(modern.Owner, nested, token);
+                Assert.False(initialState.Completed);
+                Assert.Equal(new ReplyRoute("812", 1), initialState.Route);
+                nested = nested with { Route = initialState.Route };
+                Assert.False(await site.SubmitReplyAsync(modern.Owner, nested with { Route = new("999", 0) }, token));
+                Assert.False(await site.SubmitReplyAsync(modern.Owner, nested with { Route = new("812", 0) }, token));
+                Assert.True(await site.SubmitReplyAsync(modern.Owner, nested, token));
+                Assert.True((await site.VerifyReplyAsync(modern.Owner, nested, token)).Completed);
+                Assert.Equal("true", await view.CoreWebView2.ExecuteScriptAsync(
+                    "document.querySelectorAll('.pb-lzl-item').length===2 && !!document.querySelector('.image-text .reply-input .box')"));
+                // 后台网页存在未发出的输入时，不能让原生离开对话框锁住宿主。
+                await view.CoreWebView2.ExecuteScriptAsync("window.onbeforeunload=e=>{e.preventDefault();e.returnValue='';}");
+                using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
+                {
+                    var refusal = await Assert.ThrowsAsync<SiteException>(() =>
+                        browser.NavigateAsync(new(TiebaService.Home, "/verify"), timeout.Token));
+                    Assert.Equal(Problem.MissingElement, refusal.Problem);
+                }
+                await view.CoreWebView2.ExecuteScriptAsync("window.onbeforeunload=null");
+                view.IsEnabled = true;
+                view.Visibility = Visibility.Visible;
                 await browser.NavigateAsync(new(TiebaService.Home, "/verify"), token);
                 Assert.Equal(LoginState.Challenge, (await site.AccountAsync(false, token)).State);
                 await view.CoreWebView2.ExecuteScriptAsync("localStorage.setItem('fixture','ok')");

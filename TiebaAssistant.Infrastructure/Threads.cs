@@ -53,6 +53,26 @@ public sealed partial class TiebaService
         return new(CheckThread(uri, dom, url, forum), url, Forum: forum);
     }
 
+    public async Task<Post?> ReadCurrentPostAsync(string owner, CancellationToken token)
+    {
+        // 账号、链接和标题来自同一次可见页面读取，保留当前楼层、分页和滚动位置。
+        var (uri, dom, _) = await CurrentAsync(owner, token).ConfigureAwait(false);
+        var url = Operations.CanonicalPost(uri.AbsoluteUri);
+        if (url == null) return null;
+        var forum = dom.Body?.GetAttribute("data-ta-forum");
+        if (dom.Body?.HasAttribute("data-ta-profile") != true)
+        {
+            // 旧版必须有明确的吧链接，不能凭显示名删掉末尾的“吧”。
+            var labels = dom.QuerySelectorAll(".card_title_fname,.forum-header .forum-name");
+            forum = labels.Length == 1 && Link(labels[0]) is { AbsolutePath: "/f" } link
+                ? System.Web.HttpUtility.ParseQueryString(link.Query)["kw"] : null;
+        }
+        forum = forum?.Trim();
+        if (string.IsNullOrEmpty(forum) || forum.Length > 64 || forum.Contains('�') || forum.Any(char.IsControl))
+            throw new SiteException(Problem.Layout, "无法确认当前帖子的所属贴吧，未添加。请等待帖子详情加载完成。");
+        return new Post(CheckThread(uri, dom, url, forum).Trim(), url, Forum: forum);
+    }
+
     public static Observation ReplyState(Uri uri, IDocument doc, AccountInfo account, Post post)
     {
         var title = CheckThread(uri, doc, post.Url, post.Forum);
@@ -60,30 +80,79 @@ public sealed partial class TiebaService
             throw new SiteException(Problem.Layout, "帖子标题已变化，请打开原帖核对后重新绑定。");
         var exp = Number(Text(doc.QuerySelector(".user-experience")), @"^(?:经验[:：]?\s*)?(\d+)");
         var draft = post.Draft.Trim().ReplaceLineEndings("\n");
-        if (doc.Body?.HasAttribute("data-ta-profile") == true)
+        bool Same(IElement e) => Text(e).ReplaceLineEndings("\n") == draft;
+        var modern = doc.Body?.HasAttribute("data-ta-profile") == true;
+        var floors = doc.QuerySelectorAll(".ta-own-reply");
+        var parent = post.Route?.ParentId;
+        int matches;
+        bool ready = doc.Body?.HasAttribute("data-ta-editor") == true;
+        if (modern)
         {
-            if (doc.QuerySelectorAll(".ta-own-reply").Any(e => Text(e).ReplaceLineEndings("\n") == draft))
-                return new(true, exp);
+            if (post.Route == null && !post.Fresh && floors.Any(Same)) return new(true, exp);
+            if (post.Route == null && floors.Length > 0)
+            {
+                parent = floors[0].GetAttribute("data-floor");
+                if (string.IsNullOrEmpty(parent)) return new(null, exp);
+            }
+            if (parent != null)
+            {
+                var found = floors.Where(e => e.GetAttribute("data-floor") == parent).ToList();
+                if (found.Count != 1) return new(null, exp);
+                ready = found[0].HasAttribute("data-can-reply");
+                matches = doc.QuerySelectorAll(".ta-child").Count(e => e.GetAttribute("data-parent") == parent && Same(e));
+            }
+            else matches = floors.Count(Same);
         }
-        else foreach (var floor in doc.QuerySelectorAll(".p_postlist .l_post"))
+        else
         {
-            var author = Text(floor.QuerySelector(".d_author .p_author_name"));
-            var body = Text(floor.QuerySelector(".d_post_content")).ReplaceLineEndings("\n");
-            if (author == account.Display && body == draft) return new(true, exp);
+            if (parent != null) return new(null, exp);
+            matches = doc.QuerySelectorAll(".p_postlist .l_post").Count(f =>
+                Text(f.QuerySelector(".d_author .p_author_name")) == account.Display &&
+                f.QuerySelector(".d_post_content") is { } body && Same(body));
         }
-        return new(doc.Body?.HasAttribute("data-ta-editor") == true ? false : null, exp);
+        if (post.Route is { } route)
+        {
+            if (matches > route.Matches) return new(true, exp, Route: route);
+            if (matches < route.Matches) return new(null, exp, Route: route);
+        }
+        else if (!post.Fresh && matches > 0) return new(true, exp);
+        return new(ready ? false : null, exp, Route: post.Route ?? new ReplyRoute(parent, matches));
     }
 
     public async Task<Observation> InspectReplyAsync(string owner, Post post, CancellationToken token)
     {
         var (uri, dom, account) = await LoadThreadAsync(owner, post.Url, token);
+        // 热门排序可能只显示少量楼层。只浏览可见的倒序列表，限制懒加载次数。
+        bool Found() => post.Route is { ParentId: null }
+            ? ReplyState(uri, dom, account, post).Completed == true
+            : dom.QuerySelectorAll(".ta-own-reply").Any(e =>
+                post.Route?.ParentId == null || e.GetAttribute("data-floor") == post.Route.ParentId);
+        if (dom.Body?.GetAttribute("data-ta-profile") is { } profile && dom.Body.HasAttribute("data-ta-sort") &&
+            !Found())
+        {
+            for (int i = 0; i < 7 && !Found(); i++)
+            {
+                _ = ReplyState(uri, dom, account, post);
+                bool sort = dom.Body?.GetAttribute("data-ta-sort") != "newest";
+                var count = dom.Body?.GetAttribute("data-ta-count");
+                if (sort && i > 0 || !await browser.BrowseRepliesAsync(post.Url, profile, sort, token))
+                    throw new SiteException(Problem.Layout, "无法核对回帖列表，已停止。");
+                await Task.Delay(sort ? 2000 : 1500, token);
+                (uri, dom, account) = await CurrentAsync(owner, token);
+                if (dom.Body?.GetAttribute("data-ta-sort") != "newest" || dom.Body.GetAttribute("data-ta-count") == "0")
+                    throw new SiteException(Problem.Layout, "倒序楼层尚未加载，已停止。");
+                if (!sort && count == dom.Body.GetAttribute("data-ta-count")) break;
+            }
+        }
         return ReplyState(uri, dom, account, post);
     }
 
     public async Task<bool> SubmitReplyAsync(string owner, Post post, CancellationToken token)
     {
         var (uri, dom, account) = await CurrentAsync(owner, token);
-        if (ReplyState(uri, dom, account, post).Completed != false) return false;
+        var state = ReplyState(uri, dom, account, post);
+        if (state.Completed != false) return false;
+        post = post with { Route = state.Route };
         return await browser.ClickReplyAsync(account.Display, post, token, dom.Body?.GetAttribute("data-ta-profile"));
     }
 
@@ -95,6 +164,8 @@ public sealed partial class TiebaService
             var (uri, dom, account) = await CurrentAsync(owner, token);
             var state = ReplyState(uri, dom, account, post);
             if (state.Completed == true) return state;
+            if (i == 3 && state.Completed == null)
+                throw new SiteException(Problem.Layout, "无法核对回复区域或原楼层，请检查页面。");
         }
         return new(null);
     }

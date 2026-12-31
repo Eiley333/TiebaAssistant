@@ -99,18 +99,25 @@ public sealed record ForumCache(string Owner, DateOnly Date, List<Forum> Forums,
         return new(Owner, DateOnly.FromDateTime(now), merged, now);
     }
 }
-public sealed record Post(string Title, string Url, bool Favorite = false, string Draft = "", string Forum = "");
+public sealed record Post(string Title, string Url, bool Favorite = false, string Draft = "", string Forum = "",
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string[]? AdditionalDrafts = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore] public ReplyRoute? Route { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public bool Fresh { get; init; }
+}
+public sealed record ReplyRoute(string? ParentId, int Matches);
 public sealed record Targets(Dictionary<string, Dictionary<string, List<Post>>> Accounts);
 public record Entry(string Owner, DateOnly Date, string Key, string Activity, string Target,
     JobStatus Status, string Note, DateTime At, Problem Problem = Problem.None,
-    bool Uncertain = false, int? ExperienceDelta = null)
+    bool Uncertain = false, int? ExperienceDelta = null, string? Forum = null, ReplyRoute? Route = null)
 {
     public bool Done => Status is JobStatus.Success or JobStatus.AlreadyCompleted;
     public string State => Status.Chinese();
     public string Time => At.ToString("MM-dd HH:mm:ss");
     public string Gain => ExperienceDelta?.ToString("+0;-0;0") ?? "未知";
     public string ResultText => Activity == "回复" && Status == JobStatus.Success
-        ? $"{Note}　经验变化 {Gain}" : Note;
+        ? $"{(Route?.ParentId == null ? "" : "楼中楼 · ")}{Note}　经验变化 {Gain}" : Note;
 }
 
 public interface IStore

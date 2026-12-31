@@ -118,6 +118,23 @@ public class PageTests
     public void RejectsOtherLocations(string input) => Assert.Null(Operations.CanonicalPost(input));
 
     [Fact]
+    public async Task CurrentThreadUsesOnlyVerifiedForumAndOwner()
+    {
+        var url = new Uri(TiebaService.Home, "/p/123?pn=2#floor");
+        var html = Html("auth") + "<a class='card_title_fname' href='/f?kw=贴吧'>贴吧吧</a>" + Html("thread");
+        var site = new TiebaService(new FakeBrowser(url, html, html));
+        var owner = Login("auth").Owner;
+        Assert.Equal(new Post("大家的日常水楼", "https://tieba.baidu.com/p/123", Forum: "贴吧"),
+            await site.ReadCurrentPostAsync(owner, default));
+        var mismatch = await Assert.ThrowsAsync<SiteException>(() => site.ReadCurrentPostAsync("other", default));
+        Assert.Equal(Problem.Login, mismatch.Problem);
+        var missing = new TiebaService(new FakeBrowser(url, "", Html("auth") + Html("thread")));
+        await Assert.ThrowsAsync<SiteException>(() => missing.ReadCurrentPostAsync(owner, default));
+        var home = new TiebaService(new FakeBrowser(TiebaService.Home, html, html));
+        Assert.Null(await home.ReadCurrentPostAsync(owner, default));
+    }
+
+    [Fact]
     public async Task ModernSyncReloadsHomeBeforeUsingOldSidebar()
     {
         var html = "<body data-ta-profile='fixture'><ul class='follow-forums' data-ta-more='收起'>" +

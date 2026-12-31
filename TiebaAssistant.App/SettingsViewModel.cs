@@ -191,7 +191,15 @@ public partial class ShellViewModel
     public async Task StopAsync()
     {
         timer.Stop();
-        await lifetime.CancelAsync();
-        await scheduler.WhenIdle;
+        var cancelled = lifetime.CancelAsync();
+        try
+        {
+            await Task.WhenAll(cancelled, scheduler.WhenIdle).WaitAsync(TimeSpan.FromSeconds(4));
+        }
+        catch (TimeoutException)
+        {
+            // 写操作之前已有原子落盘的防重记录，退出时不等待无响应的网页。
+            Log.Warning("关闭时等待任务结束超时，保留未核实记录");
+        }
     }
 }

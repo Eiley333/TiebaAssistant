@@ -86,6 +86,7 @@ public sealed partial class Operations(ITiebaService site, TaskJournal journal)
         {
             if (!uncertain) await Save(JobStatus.Running, "正在核对页面");
             var before = await ReadAsync(inspect, token);
+            if (before.Route != null) entry = entry with { Route = before.Route };
             if (before.Completed == true)
             {
                 uncertain = false;

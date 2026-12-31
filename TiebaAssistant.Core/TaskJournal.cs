@@ -30,6 +30,21 @@ public sealed class TaskJournal(IStore store)
         "reply/" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(url + "\n" + draft.Trim().ReplaceLineEndings("\n"))));
     public Entry? Find(string owner, string key) => Entries.FirstOrDefault(e => e.Owner == owner && e.Key == key);
 
+    public Entry? PendingReply(string owner, string key) => Entries.FirstOrDefault(e =>
+        e.Owner == owner && (e.Uncertain || e.Status == JobStatus.UnknownResult) &&
+        (e.Key == key || e.Key.StartsWith(key + "/", StringComparison.Ordinal)));
+
+    public long ObservedGain(string owner, string forum, DateOnly day, IEnumerable<string> boundUrls)
+    {
+        if (string.IsNullOrWhiteSpace(forum)) return 0;
+        var urls = boundUrls.ToHashSet(StringComparer.Ordinal);
+        return Entries.Where(e => e.Owner == owner && e.Date == day && e.Activity == "回复" &&
+            e.Status == JobStatus.Success && e.ExperienceDelta > 0 &&
+            (string.IsNullOrEmpty(e.Forum) ? urls.Contains(e.Target) :
+                forum.Equals(e.Forum, StringComparison.OrdinalIgnoreCase)))
+            .Sum(e => (long)e.ExperienceDelta!.Value);
+    }
+
     public async Task InitializeAsync(CancellationToken token)
     {
         var loaded = await destination.ReadAsync<Entry[]>("history", [], token);

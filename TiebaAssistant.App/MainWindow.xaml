@@ -90,6 +90,9 @@
   <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,12" IsEnabled="{Binding CanBrowse}">
    <Button Style="{StaticResource Primary}" Content="打开贴吧首页" Command="{Binding HomeCommand}"/>
    <Button Content="检测当前页面" Command="{Binding DetectCommand}"/>
+   <Button Content="添加到固定帖" Command="{Binding AddCurrentPostCommand}" IsEnabled="{Binding LoggedIn}"
+           Background="{DynamicResource Tint}" Foreground="{DynamicResource Blue}"
+           ToolTip="将当前打开的帖子保存至帖子助手，自动识别所属贴吧，不发送回复。"/>
    <Button Content="重新登录" Command="{Binding ReloginCommand}"/>
    <Button Content="退出并清理会话" Command="{Binding LogoutCommand}"/>
   </WrapPanel>
@@ -166,7 +169,7 @@
  </DockPanel>
 </Border></Grid>
 <Grid ><Grid.Style><Style TargetType="Grid"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Page}" Value="3"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></Grid.Style><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
- <Border Style="{StaticResource Card}" Padding="14">
+ <Border Style="{StaticResource Card}" Padding="14" IsEnabled="{Binding CanBrowse}">
   <StackPanel>
    <DockPanel>
     <TextBlock Text="目标贴吧" Width="76"/>
@@ -182,6 +185,20 @@
     <Button DockPanel.Dock="Right" Content="核对并绑定" Margin="8,0,0,0" Command="{Binding AddPostCommand}" IsEnabled="{Binding CanBrowse}"/>
     <TextBox Text="{Binding PostUrl,UpdateSourceTrigger=PropertyChanged}" ToolTip="https://tieba.baidu.com/p/数字"/>
    </DockPanel>
+   <StackPanel Orientation="Horizontal">
+    <TextBlock Text="循环模式" Width="76"/>
+    <ComboBox Width="114" VerticalContentAlignment="Center" ItemsSource="{Binding Modes}" SelectedIndex="{Binding ModeIndex}"
+              ToolTip="仅一轮跳过已完成的草稿。其他模式按顺序循环，每条均需确认。优先回复可见的本人楼层。"/>
+    <StackPanel Orientation="Horizontal" Visibility="{Binding HasLimit,Converter={StaticResource Visible}}">
+     <TextBox Width="68" Margin="8,0,5,0" Text="{Binding Amount,UpdateSourceTrigger=PropertyChanged}" TextAlignment="Center"/>
+     <TextBlock Text="{Binding Unit}"/>
+    </StackPanel>
+    <TextBlock Text="每日上限" Margin="22,0,9,0"/>
+    <ComboBox Width="148" VerticalContentAlignment="Center" ItemsSource="{Binding Tiers}" SelectedIndex="{Binding TierIndex}"
+              ToolTip="请选择当前账号的 PC 端等级。按本机观测到的回复经验增量停止，平台还会计入其他行为。"/>
+    <TextBlock Text="{Binding ObservedToday}" Style="{StaticResource Hint}" Margin="14,0,0,0"
+               ToolTip="仅统计本账号本吧今日成功回复时观测到的正增量，无法核实平台剩余额度。"/>
+   </StackPanel>
   </StackPanel>
  </Border>
  <Grid Grid.Row="1" Margin="0,14,0,0">
@@ -197,7 +214,7 @@
      <Button Content="切换收藏" Command="{Binding FavoriteCommand}" IsEnabled="{Binding HasPost}"/>
      <Button Content="移除帖子" Command="{Binding RemovePostCommand}" IsEnabled="{Binding HasPost}"/>
     </WrapPanel>
-    <Grid><DataGrid ColumnHeaderStyle="{StaticResource CenteredHeader}" ItemsSource="{Binding Posts}" SelectedItem="{Binding CurrentPost}" RowHeight="56">
+    <Grid><DataGrid ColumnHeaderStyle="{StaticResource CenteredHeader}" ItemsSource="{Binding Posts}" SelectedItem="{Binding CurrentPost}" RowHeight="56" IsEnabled="{Binding CanBrowse}">
      <DataGrid.Columns>
       <DataGridTextColumn ElementStyle="{StaticResource CenteredCellText}" Header="收藏" Binding="{Binding Star}" SortMemberPath="Favorite" Width="46"/>
       <DataGridTemplateColumn Header="标题和链接" Width="*" SortMemberPath="Title">
@@ -218,12 +235,28 @@
   </Border>
   <Border Grid.Column="1" Style="{StaticResource Card}" Padding="14" Margin="7,0,0,0">
    <DockPanel>
-    <TextBlock DockPanel.Dock="Top" Style="{StaticResource Heading}" Text="回复草稿" Margin="0,4,0,10"/>
+    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,9">
+     <DockPanel>
+      <Button DockPanel.Dock="Right" Content="＋ 新增一条" Padding="9,4" MinHeight="32" Margin="0"
+              Command="{Binding CurrentPost.AddDraftCommand}" IsEnabled="{Binding HasPost}"
+              ToolTip="为本帖再写一条独立回复。循环时按顺序逐条预览，需分别确认。"/>
+      <TextBlock Style="{StaticResource Heading}" Text="回复草稿"/>
+     </DockPanel>
+     <DockPanel LastChildFill="False" Visibility="{Binding CurrentPost.Multiple,Converter={StaticResource Visible},FallbackValue=Collapsed}"
+                IsEnabled="{Binding HasPost}" Margin="0,9,0,0">
+      <Button DockPanel.Dock="Right" Content="移除此条" Command="{Binding CurrentPost.RemoveDraftCommand}" Padding="8,3" MinHeight="30" Margin="0"/>
+      <Button Content="‹" ToolTip="上一条" AutomationProperties.Name="上一条" Width="30" MinHeight="30" Padding="0"
+              Command="{Binding CurrentPost.PreviousDraftCommand}" IsEnabled="{Binding CurrentPost.HasPrevious}"/>
+      <TextBlock Text="{Binding CurrentPost.Position}" Style="{StaticResource Hint}" Margin="0,0,8,0"/>
+      <Button Content="›" ToolTip="下一条" AutomationProperties.Name="下一条" Width="30" MinHeight="30" Padding="0"
+              Command="{Binding CurrentPost.NextDraftCommand}" IsEnabled="{Binding CurrentPost.HasNext}"/>
+     </DockPanel>
+    </StackPanel>
     <StackPanel DockPanel.Dock="Bottom">
-     <TextBlock Text="{Binding CurrentPost.Result, FallbackValue=选择左侧的帖子开始编辑,TargetNullValue=选择左侧的帖子开始编辑}" Style="{StaticResource Hint}" Margin="0,10" TextWrapping="Wrap" MaxHeight="58"/>
+     <TextBlock Text="{Binding CurrentPost.Result, FallbackValue=选择左侧的帖子开始编辑,TargetNullValue=选择左侧的帖子开始编辑}" Style="{StaticResource Hint}" Margin="0,8" TextWrapping="Wrap" MaxHeight="58" ToolTip="{Binding CurrentPost.Result}"/>
      <WrapPanel>
       <Button Content="保存草稿" IsEnabled="{Binding HasPost}" Command="{Binding SaveDraftCommand}"/>
-      <Button Content="预览并确认" Style="{StaticResource Primary}" Command="{Binding PreviewCommand}" IsEnabled="{Binding CanUsePost}"/>
+      <Button Content="{Binding CurrentPost.PreviewLabel,FallbackValue=预览并确认}" Style="{StaticResource Primary}" Command="{Binding PreviewCommand}" IsEnabled="{Binding CanUsePost}" Margin="0"/>
      </WrapPanel>
     </StackPanel>
     <TextBox IsEnabled="{Binding HasPost}" Text="{Binding CurrentPost.Draft,UpdateSourceTrigger=PropertyChanged}" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" MaxLength="5000"/>

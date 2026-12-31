@@ -288,6 +288,7 @@ public partial class ShellViewModel
     private void RollDay()
     {
         displayed = Today;
+        OnPropertyChanged(nameof(ObservedToday));
         OnPropertyChanged(nameof(Caption));
         triedFollowed = false;
         DiscardPlan();

@@ -283,11 +283,11 @@ public sealed class OperationTests : IDisposable
 
     private readonly TaskSchedulerService queue = new();
 
-    private ShellViewModel CreateShell()
+    private ShellViewModel CreateShell(IPreview? preview = null)
     {
         var store = Store;
         var journal = new TaskJournal(store);
-        var vm = new ShellViewModel(store, fake, journal, new Operations(fake, journal), new OfflinePreview(), queue, null!);
+        var vm = new ShellViewModel(store, fake, journal, new Operations(fake, journal), preview ?? new OfflinePreview(), queue, null!);
         vm.BrowserReady();
         return vm;
     }
@@ -350,7 +350,347 @@ public sealed class OperationTests : IDisposable
 
     private sealed class OfflinePreview : IPreview
     {
-        public bool Confirm(string account, Post post, bool checkOnly) => true;
+        public readonly List<(Post Post, bool CheckOnly, int Number, int Total, string? Previous)> Calls = [];
+        public Func<int, bool> Approve = _ => true;
+        public bool Confirm(string account, Post post, bool checkOnly, int number, int total, string? previous, CancellationToken token)
+        {
+            Calls.Add((post, checkOnly, number, total, previous));
+            return Approve(number);
+        }
+    }
+
+    private async Task<ShellViewModel> WithDrafts(OfflinePreview preview, params string[] texts)
+    {
+        var vm = CreateShell(preview);
+        await vm.HomeCommand.ExecuteAsync(null);
+        vm.ForumName = "旅行";
+        vm.PostUrl = Sample.Url;
+        await vm.AddPostCommand.ExecuteAsync(null);
+        var row = vm.CurrentPost!;
+        row.Draft = texts[0];
+        foreach (var text in texts.Skip(1))
+        {
+            row.AddDraftCommand.Execute(null);
+            row.Draft = text;
+        }
+        return vm;
+    }
+
+    [Fact]
+    public async Task LoopConfirmsEveryDraftAndSkipsCompletedAfterRestart()
+    {
+        var preview = new OfflinePreview { Approve = number => number != 2 };
+        var vm = await WithDrafts(preview, "第一条", "第二条", "第三条");
+        fake.Progress = () => new(50 + fake.Submitted, 200, 6);
+        await vm.PreviewCommand.ExecuteAsync(null);
+        Assert.Equal(1, fake.Submitted);
+        Assert.Equal([1, 2], preview.Calls.Select(c => c.Number));
+        Assert.All(preview.Calls, c => { Assert.Null(c.Post.AdditionalDrafts); Assert.Equal(3, c.Total); });
+        Assert.Contains("+1", preview.Calls[1].Previous);
+        Assert.Equal("第二条", vm.CurrentPost!.Draft);
+        var next = new OfflinePreview();
+        var restarted = CreateShell(next);
+        await restarted.HomeCommand.ExecuteAsync(null);
+        Assert.Equal("第一条", restarted.CurrentPost!.Draft);
+        await restarted.PreviewCommand.ExecuteAsync(null);
+        Assert.Equal(["第二条", "第三条"], next.Calls.Select(c => c.Post.Draft));
+        Assert.Equal(3, fake.Submitted);
+        await restarted.PreviewCommand.ExecuteAsync(null);
+        Assert.Equal(2, next.Calls.Count);
+        Assert.Equal(3, fake.Submitted);
+        var saved = await Store.ForAccount("A").ReadAccountAsync("A", default);
+        Assert.Equal(3, saved.History.Length);
+        Assert.All(saved.History, e => Assert.Equal(1, e.ExperienceDelta));
+        Assert.Equal(["第二条", "第三条"], saved.Targets.Accounts["A"]["旅行"].Single().AdditionalDrafts ?? []);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task LoopValidatesAllBeforeFirstConfirmation(string invalid)
+    {
+        var preview = new OfflinePreview();
+        var vm = await WithDrafts(preview, "首条", invalid, "其他内容");
+        await vm.PreviewCommand.ExecuteAsync(null);
+        Assert.Empty(preview.Calls);
+        Assert.Equal(0, fake.Submitted);
+        Assert.Equal(invalid, vm.CurrentPost!.Draft);
+    }
+
+    [Fact]
+    public async Task UnknownFirstReplyOnlyBlocksItsOwnText()
+    {
+        var preview = new OfflinePreview();
+        var vm = await WithDrafts(preview, "未核对", "待确认");
+        fake.After = () => new(null);
+        await vm.PreviewCommand.ExecuteAsync(null);
+        await vm.PreviewCommand.ExecuteAsync(null);
+        Assert.Equal(2, fake.Submitted);
+        Assert.Equal([false, false, true, true], preview.Calls.Select(c => c.CheckOnly));
+        Assert.Equal([1, 2, 1, 2], preview.Calls.Select(c => c.Number));
+    }
+
+    [Theory]
+    [InlineData(Problem.Restricted)]
+    [InlineData(Problem.Login)]
+    [InlineData(Problem.Layout)]
+    public async Task BlockedLoopCannotContinue(Problem problem)
+    {
+        var preview = new OfflinePreview();
+        var vm = await WithDrafts(preview, "待处理", "不会预览");
+        fake.Before = _ => throw new SiteException(problem, "检查未通过");
+        await vm.PreviewCommand.ExecuteAsync(null);
+        Assert.Single(preview.Calls);
+        Assert.Equal(0, fake.Submitted);
+    }
+
+    [Fact]
+    public async Task PendingReplyDoesNotBlockEditedOrNewDrafts()
+    {
+        var preview = new OfflinePreview();
+        var vm = await WithDrafts(preview, "第一条", "待核实");
+        fake.After = () => new(fake.Submitted == 1 ? true : null);
+        await vm.PreviewCommand.ExecuteAsync(null);
+        Assert.Equal(2, fake.Submitted);
+        vm.CurrentPost!.PreviousDraftCommand.Execute(null);
+        vm.CurrentPost.Draft = "新内容";
+        await vm.PreviewCommand.ExecuteAsync(null);
+        Assert.Equal(3, fake.Submitted);
+        Assert.True(preview.Calls.Last().CheckOnly);
+        Assert.Equal(2, preview.Calls.Last().Number);
+        vm.CurrentPost.Draft = "修改后的第二条";
+        await vm.PreviewCommand.ExecuteAsync(null);
+        Assert.Equal(6, preview.Calls.Count);
+        Assert.False(preview.Calls.Last().CheckOnly);
+        Assert.Equal(4, fake.Submitted);
+    }
+
+    [Fact]
+    public async Task RepeatedSlotsHaveStableIndependentKeys()
+    {
+        var preview = new OfflinePreview();
+        var vm = await WithDrafts(preview, "相同", "相同");
+        fake.After = () => new(true, 8);
+        await vm.PreviewCommand.ExecuteAsync(null);
+        await vm.PreviewCommand.ExecuteAsync(null);
+        Assert.Equal(2, fake.Submitted);
+        Assert.Equal(2, preview.Calls.Count);
+        Assert.Contains("经验变化 0", preview.Calls.Last().Previous);
+    }
+
+    [Fact]
+    public async Task CountModeCyclesDraftsWithUnknownExperienceAndIndividualConsent()
+    {
+        var preview = new OfflinePreview();
+        var vm = await WithDrafts(preview, "甲", "乙");
+        fake.After = () => new(true);
+        vm.ModeIndex = (int)ReplyMode.Count;
+        vm.Amount = "5";
+        await vm.PreviewCommand.ExecuteAsync(null);
+        Assert.Equal(5, fake.Submitted);
+        Assert.Equal(["甲","乙","甲","乙","甲"], preview.Calls.Select(c => c.Post.Draft));
+        var data = await Store.ForAccount("A").ReadAccountAsync("A", default);
+        Assert.Equal(5, data.History.Select(e => e.Key).Distinct().Count());
+        Assert.All(data.History, e => { Assert.Null(e.ExperienceDelta); Assert.Equal("旅行", e.Forum); });
+    }
+
+    [Fact]
+    public async Task ContinuousModeHonorsUserStop()
+    {
+        var preview = new OfflinePreview { Approve = i => i < 3 };
+        var vm = await WithDrafts(preview, "甲");
+        vm.ModeIndex = (int)ReplyMode.Continuous;
+        fake.After = () => new(true, 8);
+        await vm.PreviewCommand.ExecuteAsync(null);
+        Assert.Equal(2, fake.Submitted);
+        Assert.All(preview.Calls, c => Assert.Equal(0, c.Total));
+    }
+
+    [Fact]
+    public async Task DurationStopsDuringInspectionBeforeSubmission()
+    {
+        var preview = new OfflinePreview();
+        var vm = await WithDrafts(preview, "甲");
+        vm.ModeIndex = (int)ReplyMode.Duration;
+        vm.Amount = "1";
+        fake.Before = async t => { await Task.Delay(5000, t); return new(false); };
+        await vm.PreviewCommand.ExecuteAsync(null);
+        Assert.Single(preview.Calls);
+        Assert.Equal(0, fake.Submitted);
+        Assert.Contains("时长已到", vm.Notice);
+    }
+
+    [Fact]
+    public async Task DeadlineAfterClickStillVerifiesReplyAndMeasuresExperience()
+    {
+        using var deadline = new CancellationTokenSource();
+        fake.Progress = () => new(20 + fake.Submitted, 50, 2);
+        fake.After = () => { deadline.Cancel(); return new(true); };
+        var result = await new Operations(fake, new TaskJournal(Store)).ReplyAsync("A",
+            Sample with { Forum = "旅行" }, true, deadline.Token, finishToken: CancellationToken.None);
+        Assert.Equal(JobStatus.Success, result.Status);
+        Assert.Equal(1, result.ExperienceDelta);
+        Assert.False(fake.ProgressCancelled);
+    }
+
+    [Fact]
+    public async Task LostParentDoesNotSwitchToMainEditor()
+    {
+        var op = new Operations(fake, new TaskJournal(Store));
+        fake.Before = _ => Task.FromResult(new Observation(false, Route: new("812", 0)));
+        var success = await op.ReplyAsync("A", Sample, true, default, fresh: true);
+        Assert.Contains("楼中楼", success.ResultText);
+        fake.Before = _ => Task.FromResult(new Observation(false, Route: new(null, 0)));
+        var stopped = await op.ReplyAsync("A", Sample, true, default, fresh: true);
+        Assert.Equal(JobStatus.ManualInterventionRequired, stopped.Status);
+        Assert.Equal(1, fake.Submitted);
+    }
+
+    [Fact]
+    public async Task MeasurementTimeoutDoesNotBlockNextConfirmation()
+    {
+        var preview = new OfflinePreview();
+        var vm = await WithDrafts(preview, "甲", "乙");
+        int reads = 0;
+        fake.Progress = () => ++reads % 2 == 0 ? throw new TimeoutException() : new(8, 50, 2);
+        await vm.PreviewCommand.ExecuteAsync(null);
+        Assert.Equal(2, fake.Submitted);
+        Assert.Contains("经验变化 未知", preview.Calls.Last().Previous);
+    }
+
+    [Theory]
+    [InlineData(ReplyMode.Count, "0")]
+    [InlineData(ReplyMode.Duration, "-1")]
+    [InlineData(ReplyMode.Duration, "abc")]
+    public async Task InvalidLoopInputNeverOpensPreview(ReplyMode mode, string amount)
+    {
+        var preview = new OfflinePreview();
+        var vm = await WithDrafts(preview, "甲");
+        vm.ModeIndex = (int)mode;
+        vm.Amount = amount;
+        await vm.PreviewCommand.ExecuteAsync(null);
+        Assert.Empty(preview.Calls);
+        Assert.Equal(0, fake.Submitted);
+    }
+
+    [Fact]
+    public async Task LoopStopsAtObservedDailyGainIncludingAfterRestart()
+    {
+        var preview = new OfflinePreview { Approve = i => i <= 6 };
+        var vm = await WithDrafts(preview, "甲");
+        vm.ModeIndex = (int)ReplyMode.Continuous;
+        fake.Progress = () => new(50 + fake.Submitted, 200, 6);
+        await vm.PreviewCommand.ExecuteAsync(null);
+        Assert.Equal(4, fake.Submitted);
+        Assert.Contains("+4", vm.ObservedToday);
+        var restarted = CreateShell(preview);
+        await restarted.HomeCommand.ExecuteAsync(null);
+        await restarted.PreviewCommand.ExecuteAsync(null);
+        Assert.Equal(4, preview.Calls.Count);
+        restarted.TierIndex = 1;
+        await restarted.PreviewCommand.ExecuteAsync(null);
+        Assert.Equal(5, fake.Submitted);
+    }
+
+    [Fact]
+    public async Task ObservedGainSeparatesDaysForumsAndAccountsAndIncludesBoundLegacyPosts()
+    {
+        var journal = new TaskJournal(Store);
+        var e = new Entry("A", Today, "1", "回复", Sample.Url, JobStatus.Success, "", DateTime.Now, ExperienceDelta: 1);
+        await journal.SaveAsync(e, default);
+        await journal.SaveAsync(e with { Key = "2", Owner = "B" }, default);
+        await journal.SaveAsync(e with { Key = "3", Date = Today.AddDays(-1) }, default);
+        await journal.SaveAsync(e with { Key = "4", Forum = "音乐" }, default);
+        await journal.SaveAsync(e with { Key = "5", Activity = "签到" }, default);
+        await journal.SaveAsync(e with { Key = "6", Forum = "旅行", Target = "other", ExperienceDelta = 2 }, default);
+        Assert.Equal(3, journal.ObservedGain("A", "旅行", Today, [Sample.Url]));
+    }
+
+    [Fact]
+    public async Task UnknownRepeatKeepsParentAndBaselineOnRecheckAndNeverSpins()
+    {
+        var preview = new OfflinePreview { Approve = i => i < 4 };
+        var vm = await WithDrafts(preview, "甲");
+        vm.ModeIndex = (int)ReplyMode.Continuous;
+        fake.Before = _ => Task.FromResult(new Observation(false, Route: new("123", 2)));
+        fake.After = () => new(null);
+        await vm.PreviewCommand.ExecuteAsync(null);
+        await vm.PreviewCommand.ExecuteAsync(null);
+        Assert.Equal(1, fake.Submitted);
+        Assert.Equal([false, true], preview.Calls.Select(c => c.CheckOnly));
+        var entry = Assert.Single((await Store.ForAccount("A").ReadAccountAsync("A", default)).History);
+        Assert.Equal(new ReplyRoute("123", 2), entry.Route);
+        Assert.True(entry.Uncertain);
+    }
+
+    [Fact]
+    public async Task ClosingDoesNotWaitForeverForUnresponsiveBrowser()
+    {
+        var vm = CreateShell();
+        var never = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stalled = queue.EnqueueAsync("stalled", _ => never.Task, default);
+        try
+        {
+            await vm.StopAsync().WaitAsync(TimeSpan.FromSeconds(7));
+            Assert.True(vm.Token.IsCancellationRequested);
+        }
+        finally
+        {
+            never.SetResult();
+            await stalled;
+        }
+    }
+
+    [Fact]
+    public async Task ClosingWhileRecheckingCancelsReadWithoutAnotherSubmission()
+    {
+        var vm = await WithDrafts(new OfflinePreview(), "待核验");
+        fake.After = () => new(null);
+        await vm.PreviewCommand.ExecuteAsync(null);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fake.Before = async ct =>
+        {
+            started.TrySetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+            return new(false);
+        };
+        var check = vm.PreviewCommand.ExecuteAsync(null);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        await vm.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+        await check;
+        Assert.False(vm.Busy);
+        Assert.Equal(1, fake.Submitted);
+        Assert.True(Assert.Single((await Store.ForAccount("A").ReadAccountAsync("A", default)).History).Uncertain);
+    }
+
+    [Fact]
+    public async Task LoopCancellationWhileInspectingSkipsRemainingDrafts()
+    {
+        var preview = new OfflinePreview();
+        var vm = await WithDrafts(preview, "甲", "乙");
+        fake.Before = token =>
+        {
+            vm.CancelCommand.Execute(null);
+            token.ThrowIfCancellationRequested();
+            return Task.FromResult(new Observation(false));
+        };
+        await vm.PreviewCommand.ExecuteAsync(null);
+        Assert.Single(preview.Calls);
+        Assert.Equal(0, fake.Submitted);
+        Assert.False(vm.Busy);
+    }
+
+    [Fact]
+    public async Task EditedDraftInvalidatesConfirmationAndCannotBeSentAsBatch()
+    {
+        var preview = new OfflinePreview();
+        var vm = await WithDrafts(preview, "甲", "乙");
+        preview.Approve = _ => { vm.CurrentPost!.Draft = "修改"; return true; };
+        await vm.PreviewCommand.ExecuteAsync(null);
+        Assert.Single(preview.Calls);
+        await Assert.ThrowsAsync<SiteException>(() => new Operations(fake, new TaskJournal(Store))
+            .ReplyAsync("A", vm.CurrentPost!.Snapshot(), true, default));
+        Assert.Equal(0, fake.Submitted);
     }
 
     [Fact]
@@ -504,6 +844,55 @@ public sealed class OperationTests : IDisposable
     }
 
     [Fact]
+    public async Task AddCurrentPostSelectsItsForumPreservesDraftsAndStaysOnAccountPage()
+    {
+        var vm = CreateShell();
+        vm.Page = 1;
+        await vm.HomeCommand.ExecuteAsync(null);
+        vm.ForumName = "之前的目标";
+        vm.PostUrl = "https://tieba.baidu.com/p/456";
+        fake.CurrentThread = new("原标题", Sample.Url, Forum: "旅行");
+        await vm.AddCurrentPostCommand.ExecuteAsync(null);
+        Assert.Equal(1, vm.Page);
+        Assert.Equal("旅行", vm.ForumName);
+        Assert.Equal("https://tieba.baidu.com/p/456", vm.PostUrl);
+        var row = Assert.Single(vm.Posts);
+        Assert.Same(row, vm.CurrentPost);
+        row.Draft = "第一条";
+        row.AddDraftCommand.Execute(null);
+        row.Draft = "第二条";
+        row.Favorite = true;
+        fake.CurrentThread = fake.CurrentThread with { Title = "新标题" };
+        await vm.AddCurrentPostCommand.ExecuteAsync(null);
+        Assert.Same(row, Assert.Single(vm.Posts));
+        var data = await Store.ForAccount("A").ReadAccountAsync("A", default);
+        var saved = Assert.Single(data.Targets.Accounts["A"]["旅行"]);
+        Assert.Equal("新标题", saved.Title);
+        Assert.True(saved.Favorite);
+        Assert.Equal("第一条", saved.Draft);
+        Assert.Equal("第二条", Assert.Single(saved.AdditionalDrafts!));
+        Assert.Empty(data.History);
+        Assert.Equal(0, fake.Submitted);
+    }
+
+    [Fact]
+    public async Task CurrentPostIgnoresNonThreadAndRejectsSwitchedAccount()
+    {
+        var vm = CreateShell();
+        vm.Page = 1;
+        await vm.HomeCommand.ExecuteAsync(null);
+        await vm.AddCurrentPostCommand.ExecuteAsync(null);
+        Assert.Contains("不是帖子详情", vm.Notice);
+        fake.CurrentThread = new("测试", Sample.Url, Forum: "旅行");
+        fake.Owner = "B";
+        await vm.AddCurrentPostCommand.ExecuteAsync(null);
+        Assert.False(vm.LoggedIn);
+        Assert.Empty((await Store.ForAccount("A").ReadAccountAsync("A", default)).Targets.Accounts);
+        Assert.Empty((await Store.ForAccount("B").ReadAccountAsync("B", default)).Targets.Accounts);
+        Assert.Equal(0, fake.Submitted);
+    }
+
+    [Fact]
     public async Task FixedPostsAndDraftsAreScopedByAccountAndForum()
     {
         var vm = CreateShell();
@@ -565,11 +954,13 @@ public sealed class OperationTests : IDisposable
     private sealed class FakeSite : ITiebaService
     {
         public int Submitted;
+        public bool ProgressCancelled;
         public Func<ForumProgress?> Progress = () => null;
         public Task<ForumProgress?> ReadForumProgressAsync(string owner, string forum, CancellationToken token)
         {
             Assert.Equal("A", owner);
             Assert.Equal("旅行", forum);
+            ProgressCancelled = token.IsCancellationRequested;
             return Task.FromResult(Progress());
         }
         public Func<CancellationToken, Task<Observation>> Before = _ => Task.FromResult(new Observation(false, 8));
@@ -596,6 +987,9 @@ public sealed class OperationTests : IDisposable
         }
         public Task<Post> ReadPostAsync(string owner, string forum, string url, CancellationToken token) =>
             Task.FromResult(new Post("模拟标题", url, Forum: forum));
+        public Post? CurrentThread;
+        public Task<Post?> ReadCurrentPostAsync(string owner, CancellationToken token) =>
+            owner == Owner ? Task.FromResult(CurrentThread) : throw new SiteException(Problem.Login, "账号已切换");
         public Task OpenAsync(string url, CancellationToken token) => throw new NotSupportedException();
     }
 }

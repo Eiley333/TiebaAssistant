@@ -11,19 +11,27 @@ public sealed partial class Operations
     }
 
     public async Task<Entry> ReplyAsync(string owner, Post post, bool confirmed, CancellationToken token,
-        Func<ForumProgress, CancellationToken, Task>? observed = null)
+        Func<ForumProgress, CancellationToken, Task>? observed = null, bool fresh = false, int occurrence = 0,
+        CancellationToken? finishToken = null)
     {
         if (string.IsNullOrWhiteSpace(owner)) throw new SiteException(Problem.Login, "请先登录。");
-        if (!confirmed || string.IsNullOrWhiteSpace(post.Draft) || CanonicalPost(post.Url) != post.Url)
+        if (!confirmed || post.AdditionalDrafts is { Length: > 0 } ||
+            string.IsNullOrWhiteSpace(post.Draft) || CanonicalPost(post.Url) != post.Url)
             throw new SiteException(Problem.Restricted, "缺少明确确认、有效内容或官方帖子链接。");
         if (!await single.WaitAsync(0, token)) throw new InvalidOperationException("已有写任务。");
         try
         {
-            var key = TaskJournal.ReplyKey(post.Url, post.Draft);
-            var prior = journal.Find(owner, key);
+            var baseKey = TaskJournal.ReplyKey(post.Url, post.Draft);
+            var pending = journal.PendingReply(owner, baseKey);
+            var key = fresh ? $"{baseKey}/{Guid.NewGuid():N}" : occurrence > 0 ? $"{baseKey}/{occurrence}" : baseKey;
+            var prior = pending ?? journal.Find(owner, key);
             if (prior?.Done == true) return prior;
-            var entry = new Entry(owner, DateOnly.FromDateTime(DateTime.Now), key, "回复", post.Url,
-                JobStatus.Pending, "等待核验", DateTime.Now);
+            post = post with { Route = pending?.Route, Fresh = pending == null && (fresh || occurrence > 0) };
+            // 已经在本帖核实过本人楼层时，列表加载不完整不能使后续回复改发到主帖。
+            bool knownFloor = pending == null && journal.Entries.Any(e => e.Owner == owner && e.Target == post.Url &&
+                e.Activity == "回复" && e.Done && e.Route != null);
+            var entry = pending ?? new Entry(owner, DateOnly.FromDateTime(DateTime.Now), key, "回复", post.Url,
+                JobStatus.Pending, "等待核验", DateTime.Now, Forum: post.Forum);
             ForumProgress? baseline = null;
             string? missingReason = null;
             async Task<Observation> Inspect(CancellationToken ct)
@@ -46,16 +54,21 @@ public sealed partial class Operations
                 }
                 ct.ThrowIfCancellationRequested();
                 var state = await site.InspectReplyAsync(owner, post, ct);
+                if (knownFloor && state.Completed == false && state.Route is { ParentId: null })
+                    throw new SiteException(Problem.Layout, "未能重新定位此前的本人楼层，请打开帖子检查。");
+                if (state.Route != null) post = post with { Route = state.Route };
                 if (state.Experience.HasValue) missingReason = null;
                 return state;
             }
             var result = await ExecuteAsync(entry, prior, Inspect,
                 t => site.SubmitReplyAsync(owner, post, t),
-                t => site.VerifyReplyAsync(owner, post, t), token,
+                t => site.VerifyReplyAsync(owner, post, finishToken ?? t), token,
                 () => missingReason == null ? "回复已确认" : $"回复已确认，{missingReason}");
             if (result.Status != JobStatus.Success || baseline == null) return result;
 
             // 本人楼层已经核实并落盘。此后的经验读取不能改变回复成功状态或触发重发。
+            // 时间上限只限制新提交，已发送的内容仍可核对。手动取消始终有效。
+            token = finishToken ?? token;
             Entry updated;
             try
             {

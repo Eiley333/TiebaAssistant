@@ -21,7 +21,7 @@ public partial class ShellViewModel(JsonStore store, ITiebaService site, TaskJou
         new("\uE80F", "运行概览", DateTime.Today.ToString("yyyy 年 M 月 d 日  dddd", new System.Globalization.CultureInfo("zh-CN"))),
         new("\uE77B", "账号管理", "在百度官方网页中登录，验证操作由你完成。"),
         new("\uE8D1", "贴吧签到", "逐个处理已关注的贴吧，自动跳过今日已签项。"),
-        new("\uE8F2", "帖子助手", "每个账号独立保存贴吧和固定帖子。选择贴吧后可绑定多个帖子。"),
+        new("\uE8F2", "帖子助手", "固定帖可添加多条草稿，循环回复需逐条确认。"),
         new("\uE81C", "任务记录", "查看本地保存的签到和回复结果。"),
         new("\uE713", "软件设置", "管理定时签到、外观和本机偏好。")
     ];

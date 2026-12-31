@@ -41,6 +41,9 @@ public partial class App : Application
             var browser = provider.GetRequiredService<BrowserService>();
             try
             {
+                browser.ConfirmLeave = () => MessageBox.Show(MainWindow,
+                    "贴吧网页中可能还有未发出的内容。离开会丢弃网页里的编辑，帖子助手已保存的草稿会保留。是否离开当前网页？",
+                    "离开贴吧网页", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
                 await browser.AttachAsync(((MainWindow)MainWindow).Browser, vm.Token);
                 browser.Changed += vm.PageChanged;
                 vm.BrowserReady();

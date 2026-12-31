@@ -1,0 +1,39 @@
+<div class="sub-tab-container"><button class="sub-tab-item" onclick="latest(this)">倒序</button></div>
+<div id="parent" class="pb-comment-item" data-id="812" hidden>
+ <div class="head-line"><a class="name-info-link" href="/home/main?id=fixture">本人</a></div>
+ <div class="comment-content">
+  <div class="pb-rich-text">原楼层</div>
+  <div class="pc-pb-comments-desc"><button class="reply-container" onclick="openChild()">回复</button></div>
+  <div class="lzl-wrapper">
+   <div class="pb-lzl-item">
+    <div class="head-line"><a class="name-info-link" href="/home/main?id=fixture">本人</a></div>
+    <div class="comment-content"><div class="pb-rich-text">仅供离线测试</div></div>
+   </div>
+  </div>
+ </div>
+</div>
+<script>
+function latest(button) {
+ button.classList.add('sub-tab-item-active');
+ document.getElementById('parent').hidden=false;
+}
+function openChild() {
+ const holder=document.querySelector('#parent > .comment-content');
+ const box=document.createElement('div');
+ box.className='pc-pb-reply-box';
+ box.innerHTML='<div class="pc-focus-reply-box"><div class="post-editor-content"><div class="ql-editor ql-blank" contenteditable="true" style="min-height:20px"></div></div>'+
+   '<div class="actions"><div class="publish-btn button-wrapper-disabled" style="width:60px;text-align:center"><div class="center">发布</div></div></div></div>';
+ holder.append(box);
+ const field=box.querySelector('.ql-editor'),button=box.querySelector('.publish-btn');
+ let down=false;
+ field.oninput=()=>setTimeout(()=>button.classList.remove('button-wrapper-disabled'),650);
+ button.onmousedown=e=>{down=e.target.classList.contains('center')};
+ button.onclick=e=>{
+   if(button.classList.contains('button-wrapper-disabled') || !down || !e.target.classList.contains('center'))return;
+   const reply=holder.querySelector('.pb-lzl-item').cloneNode(true);
+   reply.querySelector('.pb-rich-text').innerText=field.innerText;
+   holder.querySelector('.lzl-wrapper').append(reply);
+   box.remove();
+ };
+}
+</script>

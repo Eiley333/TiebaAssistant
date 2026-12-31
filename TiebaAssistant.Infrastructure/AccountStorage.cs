@@ -15,6 +15,7 @@ public sealed record AccountData(int Version, ForumCache Cache, Targets Targets,
             Targets?.Accounts == null || Targets.Accounts.Any(a => a.Key != owner || a.Value == null ||
                 a.Value.Any(group => string.IsNullOrWhiteSpace(group.Key) || group.Value == null ||
                     group.Value.Any(p => p == null || p.Draft == null || p.Title == null ||
+                        p.AdditionalDrafts?.Any(d => d == null) == true ||
                         string.IsNullOrEmpty(p.Url) || Operations.CanonicalPost(p.Url) != p.Url))) ||
             History == null || History.Any(e => e == null || e.Owner != owner || string.IsNullOrEmpty(e.Key)))
             throw new InvalidDataException("版本、账号或数据格式不匹配。");

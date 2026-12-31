@@ -7,6 +7,7 @@ public sealed partial class BrowserService
 {
     private Task<bool> ActAsync(string display, string action, CancellationToken token, string? profile = null) => Dispatch(async () =>
     {
+        if (dialogError != null) throw dialogError;
         if (navigating || blocked != null || !TiebaService.IsTieba(new Uri(Web.Source))) return false;
         var identityCheck = profile == null
             ? "if(!names.some(e=>text(e)===" + JsonSerializer.Serialize(display) + "))return false;"
